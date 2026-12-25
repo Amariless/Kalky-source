@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.amariless.Kalky</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Kalky</name>
+  <summary>A complete calculator that stays calm</summary>
+  <description>
+    <p>Kalky opens as a simple calculator and keeps everything an advanced one offers one step away: scientific functions, statistics, number bases, unit and currency conversion, graphs, equations, matrices, loans and dates.</p>
+    <p>Arithmetic is exact: 0.1 + 0.2 is 0.3. Only digits known to be right are shown.</p>
+  </description>
+  <launchable type="desktop-id">kalky.desktop</launchable>
+  <url type="homepage">https://github.com/Amariless/Kalky</url>
+  <url type="bugtracker">https://github.com/Amariless/Kalky/issues</url>
+  <developer id="io.github.amariless"><name>Amariless</name></developer>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="1.0.0" date="2026-12-25"/></releases>
+</component>

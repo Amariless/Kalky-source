@@ -24,7 +24,7 @@ for _ in range(150):
     mode = m(modes[0]) if len(modes) == 1 and q.count(modes[0]) > 1 else None
     def check(o, want=want, mode=mode):
         g = dict(x.split("=") for x in o.rstrip(";").split(";"))
-        return all(near(g[k], v) for k, v in want.items()) and (("Mode" in g) == (mode is not None)) and (mode is None or near(g["Mode"], mode))
+        return all(near(g[k], v) for k, v in want.items()) and (("Most common" in g) == (mode is not None)) and (mode is None or near(g["Most common"], mode))
     jobs.append(("stats\t" + " ".join(d), check))
 for _ in range(100):
     n = R.randint(3, 20); x = [val() for _ in range(n)]; y = [val() for _ in range(n)]

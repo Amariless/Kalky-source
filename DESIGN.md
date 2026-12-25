@@ -36,9 +36,9 @@ Neutrals plus one accent. Themes: System, Light, Dark, System colours (the deskt
 A look changes materials, never position or behaviour.
 
 - **Native:** flat keys, 1 px gaps grouped as a block, 8 px outer corners.
-- **Desk:** matt black body, round convex keys, brown functions, green and red controls, one yellow equals.
+- **Desk:** matt black body, round convex keys, brown operators, a red clear, one yellow equals.
 - **Pocket 80s:** brushed blue-grey body, grey-green liquid crystal, small rectangular keys with a bevel.
-- **Fluorescent:** warm ivory body, dark window with blue-green digits, tall keys, orange operators.
+- **Fluorescent:** warm ivory body, dark window with blue-green digits, tall sloped keys, one orange equals.
 
 ## Motion
 

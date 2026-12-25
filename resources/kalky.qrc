@@ -1,1 +1,1 @@
-<RCC><qresource prefix="/"><file>units.tsv</file></qresource></RCC>
+<RCC><qresource prefix="/"><file>units.tsv</file><file>currencies.tsv</file><file>i18n.tsv</file><file>kalky.png</file><file>fonts/DSEG14Classic-Regular.ttf</file></qresource></RCC>

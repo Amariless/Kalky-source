@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Kalky
+GenericName=Calculator
+GenericName[es]=Calculadora
+GenericName[pt]=Calculadora
+GenericName[fr]=Calculatrice
+GenericName[de]=Taschenrechner
+GenericName[it]=Calcolatrice
+Comment=Basic and scientific calculator, converter, statistics, graphs and more
+Comment[es]=Calculadora básica y científica, conversor, estadística, gráficas y más
+Comment[pt]=Calculadora básica e científica, conversor, estatística, gráficos e mais
+Comment[fr]=Calculatrice simple et scientifique, convertisseur, statistiques, graphiques et plus
+Comment[de]=Einfacher und wissenschaftlicher Rechner, Umrechner, Statistik, Graphen und mehr
+Comment[it]=Calcolatrice semplice e scientifica, convertitore, statistica, grafici e altro
+Exec=kalky
+Icon=kalky
+Terminal=false
+Categories=Qt;Utility;Calculator;
+Keywords=calculator;math;scientific;converter;units;currency;statistics;graph;calculadora;conversor;Taschenrechner;calculatrice;calcolatrice;
+StartupWMClass=kalky
+X-KDE-Shortcuts=Calculator

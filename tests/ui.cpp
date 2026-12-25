@@ -1,0 +1,125 @@
+// Drives the real window with the keyboard and mouse, without a screen.
+// ui [folder]: also saves pictures of every mode and look there.
+#include "../src/window.h"
+#include <QtTest>
+#include <QtWidgets>
+
+static int failures = 0;
+#define CHECK(what, got, want) do { const QString g_ = (got), w_ = (want); if (g_ != w_) { ++failures; printf("FAIL %s: got [%s], want [%s]\n", what, qPrintable(g_), qPrintable(w_)); } } while (0)
+
+int main(int argc, char **argv)
+{
+    QTemporaryDir home;
+    qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
+    qputenv("XDG_DATA_HOME", home.path().toUtf8());
+    qputenv("HOME", home.path().toUtf8());
+    qputenv("KALKY_NO_MOTION", "1");
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication::setStyle("Fusion");
+    QApplication app(argc, argv);
+    app.setApplicationName("kalky");
+    if (const QStringList f = QFontDatabase::families(); f.contains("Noto Sans")) app.setFont(QFont("Noto Sans", 10));
+    const QString out = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString();
+    const QString lang = argc > 2 ? argv[2] : "es";
+    QSettings &s = *App::get().settings;
+    s.setValue("language", lang);
+    s.setValue("numbers", "comma");
+    s.setValue("theme", "light");
+    s.setValue("updates", false);
+    App::get().reload();
+    Window w;
+    w.show();
+    auto shot = [&](const QString &name) { if (!out.isEmpty()) { QTest::qWait(120); w.grab().save(out + u'/' + name + ".png"); } };
+    shot("welcome");
+    for (auto *b : w.findChildren<QPushButton *>()) if (b->isDefault()) { b->click(); break; }
+    QTest::qWait(300);
+    auto *entry = w.findChild<CalcPage *>()->findChild<NumEdit *>();
+    auto *result = w.findChild<CalcPage *>()->findChild<ResultLabel *>();
+    auto keys = [&](const char *k) { QTest::keyClicks(entry, k); QTest::qWait(150); };
+    auto enter = [&] { QTest::keyClick(entry, Qt::Key_Return); QTest::qWait(150); };
+    auto clear = [&] { QTest::keyClick(entry, Qt::Key_Escape); };
+
+    keys("0.1+0.2");
+    CHECK("point key writes the decimal comma", entry->text(), "0,1+0,2");
+    CHECK("live result", result->copyText(), "0,3");
+    enter();
+    CHECK("committed", result->copyText(), "0,3");
+    keys("*3");
+    CHECK("an operator goes on from the result", entry->text(), "Ans×3");
+    enter();
+    CHECK("exact", result->copyText(), "0,9");
+    keys("1/3"); enter();
+    CHECK("a digit starts anew", entry->text(), "1÷3");
+    keys("*3"); enter();
+    CHECK("a third times three", result->copyText(), "1");
+    keys("50+10%"); enter();
+    CHECK("per cent", result->copyText(), "55");
+    keys("1/0"); enter();
+    CHECK("error keeps the text", entry->text(), "1÷0");
+    CHECK("error is not copied", result->copyText(), "");
+    clear();
+    QGuiApplication::clipboard()->setText("$1.234,50 + 1.000");
+    QTest::keyClick(entry, Qt::Key_V, Qt::ControlModifier); QTest::qWait(150);
+    CHECK("paste", entry->text(), "1234,50 + 1000");
+    CHECK("paste value", result->copyText(), "2234,5");
+    clear();
+    QTest::keyClick(entry, Qt::Key_Up); QTest::qWait(150);
+    CHECK("up brings the last one", entry->text(), "50+10%");
+    clear();
+    auto press = [&](const char *t) { for (Key *k : w.findChild<CalcPage *>()->findChildren<Key *>()) if (k->isVisible() && k->text() == QString::fromUtf8(t)) { QTest::mouseClick(k, Qt::LeftButton); return; } ++failures; printf("no key %s", t); };
+    for (const char *k : {"√", "1", "6", ")", "×", "2", "="}) press(k);
+    QTest::qWait(200);
+    CHECK("keys on screen", result->copyText(), "8");
+    keys("12345678.9*1000"); enter();
+    shot("basic");
+    clear();
+    w.setMode(1);
+    keys("sin(30)+ln(e^2)"); QTest::qWait(100);
+    CHECK("degrees by default", result->copyText(), "2,5");
+    enter();
+    keys("sqrt(2)/3"); enter();
+    shot("sci");
+    w.resize(860, 520); w.openPanel(0); shot("sci-wide");
+    w.openPanel(-1); w.resize(390, 610);
+    w.openPanel(1); shot("functions"); w.openPanel(0); shot("history"); w.openPanel(-1);
+    keys("2+*3"); enter(); shot("error"); clear();
+
+    auto label = [&](int mode) { return QString::fromLatin1(modes()[mode].id); };
+    auto top = [&] { return w.findChild<QStackedWidget *>()->currentWidget(); };
+    w.setMode(2); top()->findChild<QPlainTextEdit *>()->setPlainText("4 8 15 16 23 42"); QTest::qWait(300); shot(label(2));
+    w.setMode(3); { auto *e = top()->findChild<NumEdit *>(); QTest::keyClicks(e, "255 and 15 << 4"); QTest::qWait(100); shot(label(3)); }
+    w.setMode(4); QTest::qWait(300); shot(label(4));
+    { auto *e = top()->findChild<NumEdit *>(); e->setText("2,5"); QTest::qWait(300); CHECK("mm to cm", top()->findChild<ResultLabel *>()->copyText(), "0,25"); }
+    w.setMode(5); { auto e = top()->findChildren<NumEdit *>(); e[0]->setText("x²−3"); e[1]->parentWidget()->show(); e[1]->setText("tan(x)"); QTest::qWait(200); shot(label(5)); }
+    w.setMode(6); { auto *e = top()->findChild<NumEdit *>(); e->setText("x²−5x+6=0"); QTest::qWait(700);
+        QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); CHECK("equation", r.join(u';'), "x = 2;x = 3"); shot(label(6));
+        top()->findChild<QComboBox *>()->setCurrentIndex(2); QTest::qWait(100); auto c = top()->findChildren<NumEdit *>();
+        const char *v[] = {"2", "1", "-1", "8", "-3", "-1", "2", "-11", "-2", "1", "2", "-3"}; int i = 0;
+        for (auto *x : c) if (x->isVisible() && i < 12) x->setText(v[i++]); QTest::qWait(300);
+        r.clear();
+        for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); CHECK("system", r.join(u';'), "x = 2;y = 3;z = −1"); shot("system"); }
+    w.setMode(7); { int i = 1; for (auto *x : top()->findChildren<NumEdit *>()) x->setText(QString::number(i++)); QTest::qWait(300); shot(label(7)); }
+    w.setMode(8); QTest::qWait(300); shot(label(8));
+    { QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) if (x->isVisible()) r << x->accessibleName().section(u' ', -1); CHECK("tip", r.join(u';'), "27,50;55,00;5,00");
+      top()->findChild<QComboBox *>()->setCurrentIndex(4); QTest::qWait(300); r.clear(); for (auto *x : top()->findChildren<ResultRow *>()) if (x->isVisible()) r << x->accessibleName().section(u' ', -1);
+      CHECK("loan", r.join(u';'), "193,33;11.599,68;1.599,68"); shot("loan"); }
+    w.setMode(9); { auto d = top()->findChildren<QDateEdit *>(); d[0]->setDate({2024, 1, 31}); d[1]->setDate({2024, 3, 1}); QTest::qWait(200); shot(label(9)); }
+    w.showSettings(); shot("settings");
+    for (const char *theme : {"light", "dark"})
+        for (int l = 0; l < 4; ++l) {
+            if (l && !strcmp(theme, "dark")) continue;
+            s.setValue("look", l); s.setValue("theme", theme); App::get().reload();
+            w.setMode(0); clear(); keys("1234.5*2"); enter(); shot(QStringLiteral("look-%1-%2-basic").arg(theme).arg(l));
+            w.setMode(1); keys("2^200"); enter(); shot(QStringLiteral("look-%1-%2-sci").arg(theme).arg(l));
+        }
+    w.setMode(8); shot("dark-money"); w.setMode(5); shot("dark-graph");
+    // Every text must fit: nothing wider than the smallest window.
+    w.resize(330, 430); QTest::qWait(100);
+    for (int m = 0; m < modes().size(); ++m) { w.setMode(m); QTest::qWait(60); if (w.width() > 335) { ++failures; printf("mode %d needs %d px\n", m, w.width()); } shot("small-" + label(m)); }
+    { Window again; again.show(); QTest::qWait(100);
+      CHECK("history survives", QString::number(w.findChild<History *>()->items.size()), QString::number(again.findChild<History *>()->items.size())); }
+    printf("%d failures\n", failures);
+    fflush(stdout);
+    App::get().stop();
+    return failures != 0;
+}

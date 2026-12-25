@@ -71,7 +71,7 @@ QVector<Stat> describe(QVector<Q> d)
         if (j - i > best) { best = j - i; mode = d[i]; ties = 1; } else if (j - i == best) ++ties;
         i = j;
     }
-    if (ties == 1 && best > 1) out.push_back({"Mode", fromQ(mode)});
+    if (ties == 1 && best > 1) out.push_back({"Most common", fromQ(mode)});
     if (n > 1) {
         out.push_back({"Standard deviation (sample)", root(dev / (n - 1))});
         out.push_back({"Standard deviation (population)", root(dev / n)});
