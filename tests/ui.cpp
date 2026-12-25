@@ -167,6 +167,29 @@ int main(int argc, char **argv)
     auto solve = [&](const char *t) { top()->findChild<NumEdit *>()->setText(QString::fromUtf8(t)); QTest::qWait(900); QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); return r.join(u';'); };
     CHECK("a sine without x", solve("sin(30)*x=100"), "x = 200");
     CHECK("no Ans in equations", solve("x=Ans+1"), "");
+    // Another angle unit: another result.
+    w.setMode(1); clear(); keys("sin(20)"); enter(); App::get().setAngle(calc::Angle::Rad); QTest::qWait(150);
+    CHECK("the unit changes a finished result", result->copyText(), "0,91294525072763");
+    App::get().setAngle(calc::Angle::Deg);
+    auto paste = [&](const char *t, const char *numbers) { s.setValue("numbers", numbers); App::get().reload(); clear(); QGuiApplication::clipboard()->setText(t); QTest::keyClick(entry, Qt::Key_V, Qt::ControlModifier); return entry->text(); };
+    CHECK("paste arguments", paste("max(1,2)", "point"), "max(1;2)");
+    CHECK("paste foreign arguments", paste("max(1.5,2)", "comma"), "max(1,5;2)");
+    CHECK("paste own arguments", paste("max(1,5;2)", "comma"), "max(1,5;2)");
+    CHECK("paste a list", paste("1,2,3", "point"), "1,2,3");
+    CHECK("paste thousands", paste("1,234,567.8", "comma"), "1234567,8");
+    CHECK("paste thousands alone", paste("1.234.567", "comma"), "1234567");
+    clear();
+    w.setMode(2); { auto *d = top()->findChild<QPlainTextEdit *>(); d->clear(); QGuiApplication::clipboard()->setText("1.234\n2.500 7,5"); d->paste(); CHECK("paste data", d->toPlainText(), "1234\n2500 7,5"); }
+    // From the settings, the panel goes back to the calculator.
+    w.setMode(0); clear(); keys("6*7"); enter(); clear(); w.showSettings(); useFirst();
+    CHECK("history over the settings", entry->text(), "42");
+    CHECK("the calculator is shown", entry->isVisible() ? "yes" : "no", "yes");
+    // Two windows share the file, and turning the history off empties it.
+    { History other(nullptr); const auto n = other.items.size(); other.add({"5+5", calc::evaluate("5+5", u'.', calc::Angle::Rad), {}}); history->remove(0);
+      CHECK("two windows", QString::number(History(nullptr).items.size()), QString::number(n)); }
+    w.showSettings();
+    for (auto *c : w.findChildren<QCheckBox *>()) if (c->text() == T("Keep the history when closing")) { c->click(); CHECK("history off", QString::number(History(nullptr).items.size()), "0"); c->click(); }
+    CHECK("history on again", QString::number(History(nullptr).items.size()), QString::number(history->items.size()));
     // The settings page is made again in the new language.
     w.showSettings();
     s.setValue("language", lang == u"fr" ? "it" : "fr"); App::get().reload(); QTest::qWait(150);

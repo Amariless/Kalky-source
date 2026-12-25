@@ -59,6 +59,11 @@ for _ in range(200):
         if d == 0: return k in "12"
         return k == "0" and all(sum(p * F(q) for p, q in zip(r, x)) == F(c) for r, c in zip(a, b))
     jobs.append(("linear\t" + "|".join(" ".join(r + [c]) for r, c in zip(t, b)), check2))
+# Thirds are exact, and roots are zero when they should be.
+for l, w in [("matrix\t1/3 1|1 3", "0 "), ("matrix\tsqrt(2) 2|1 sqrt(2)", "0 "), ("matrix\tpi 2*pi|1 2", "0 ")]:
+    jobs.append((l, lambda o, w=w: o.startswith(w) and o.endswith("/1")))
+for l, w in [("1/3 1 1|1 3 3", "2"), ("1/3 1 1|1 3 4", "1"), ("sqrt(2) 2 1|1 sqrt(2) 5", "1"), ("sqrt(2) 2 sqrt(2)|1 sqrt(2) 1", "2"), ("1/3 1/7 10/21|1 -1 0", "1 1 0")]:
+    jobs.append(("linear\t" + l, lambda o, w=w: o == w))
 def wrap(v, n, s):
     v &= (1 << n) - 1
     return v - (1 << n) if s and v >> (n - 1) else v

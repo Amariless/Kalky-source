@@ -43,6 +43,10 @@ def make():
     if f == "abs": return f"abs(x-{B})={A}", [M(b) - M(a), M(b) + M(a)]
     if f == "recip": return f"{A}/x=x", [mp.sqrt(M(a)), -mp.sqrt(M(a))]
     if f == "mix": return f"e^x+x={A}", [mp.findroot(lambda x: mp.exp(x) + x - M(a), mp.log(M(a) + 1))]
+    if f == "cos" and R.random() < .7:  # touching zero, jumping, or not defined there
+        t = mp.pi
+        return R.choice([("cos(x)=1", [-4*t, -2*t, 0, 2*t, 4*t]), ("sin(x)=1", [-7*t/2, -3*t/2, t/2, 5*t/2]), ("sin(x)=0", [k*t for k in range(-4, 5)]),
+                         ("x^2/x=0", []), ("x mod 3=1", list(range(-17, 20, 3))), ("x!=6", [3]), ("sin(x)/x=0", [k*t for k in range(-4, 5) if k])])
     return "cos(x)=x", [mp.findroot(lambda x: mp.cos(x) - x, 0.7)]
 
 jobs = [make() for _ in range(cases)]

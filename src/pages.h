@@ -20,12 +20,13 @@ public:
     void add(const Entry &e);
     void remove(int i);
     void clear();
+    void keep(bool on); // on disk
     QVector<Entry> items; // oldest first
     static QString localExpr(const Entry &e);
 Q_SIGNALS:
     void changed();
 private:
-    void rewrite();
+    void edit(const std::function<void(QList<QByteArray> &)> &change);
     QString m_path;
 };
 

@@ -2,8 +2,6 @@
 // processor integers. All of it in exact fractions until the last step.
 #pragma once
 #include "engine.h"
-#include <gmpxx.h>
-#include <optional>
 
 namespace calc {
 
@@ -14,7 +12,7 @@ std::optional<Q> toQ(const Value &v);
 Value fromQ(const Q &q);
 QString canonQ(const Q &q);
 
-struct Number1 { std::optional<Q> q; Err err = Err::None; };
+struct Number1 { std::optional<Q> q; Err err = Err::None; bool approximate = false; };
 // A cell or field: any expression the calculator accepts, with a real value.
 Number1 readNumber(const QString &text, QChar decimal, Angle angle = Angle::Rad);
 
@@ -26,6 +24,10 @@ Regression regress(const QVector<Q> &x, const QVector<Q> &y);
 struct Matrix {
     int rows = 0, cols = 0;
     QVector<Q> v;
+    // With √2 or π in a cell only its first digits are known: anything this
+    // small next to the cells is zero.
+    bool approximate = false;
+    Q tolerance() const;
     Matrix() = default;
     Matrix(int r, int c) : rows(r), cols(c), v(r * c) {}
     Q &at(int r, int c) { return v[r * cols + c]; }

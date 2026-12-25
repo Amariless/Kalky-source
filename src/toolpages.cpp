@@ -124,6 +124,33 @@ QString numberError(const QString &t, Err e) { return t.simplified().left(20) + 
 
 // ---- statistics ----------------------------------------------------------------------
 
+// Reads "." and "," as the number entry does.
+class DataEdit : public QPlainTextEdit
+{
+protected:
+    void keyPressEvent(QKeyEvent *e) override
+    {
+        if (e->text() == u"." || (e->text() == u"," && e->modifiers() & Qt::KeypadModifier)) insertPlainText(App::get().decimal());
+        else QPlainTextEdit::keyPressEvent(e);
+    }
+    void insertFromMimeData(const QMimeData *data) override
+    {
+        QString t = data->text();
+        if (App::get().decimal() == u',') { // each number apart: the spaces between them are not thousands
+            static const QRegularExpression word(QStringLiteral("[^\\s;]+"));
+            QString out;
+            qsizetype from = 0;
+            for (auto it = word.globalMatch(t); it.hasNext();) {
+                const auto m = it.next();
+                out += t.mid(from, m.capturedStart() - from) + cleanPaste(m.captured(), u',');
+                from = m.capturedEnd();
+            }
+            t = out + t.mid(from);
+        }
+        insertPlainText(t);
+    }
+};
+
 class StatsPage : public FormPage
 {
 public:
@@ -131,7 +158,7 @@ public:
     {
         m_kind = choices({"One list of numbers", "Pairs x, y (one pair per line)"}, "Type of data");
         box->addWidget(m_kind);
-        m_data = new QPlainTextEdit;
+        m_data = new DataEdit;
         m_data->setTabChangesFocus(true);
         m_data->setMinimumHeight(96);
         m_data->setMaximumHeight(150);
@@ -993,6 +1020,7 @@ public:
             const Number1 n = readNumber(t[i], dec, angle);
             if (!n.q) { *error = numberError(t[i], n.err); return {}; }
             m.v[i] = *n.q;
+            m.approximate |= n.approximate;
         }
         return m;
     }

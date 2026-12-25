@@ -42,6 +42,10 @@ Qt Widgets gana en todo, funciona desde Qt 6.2 (Ubuntu 22.04) y sirve para Windo
 - Las gráficas usan siempre radianes. Las ecuaciones muestran solo soluciones reales, y cada una se comprueba sustituyéndola; si la búsqueda es numérica, Kalky avisa de que puede haber más.
 - Los cuartiles son inclusivos, como `QUARTILE.INC` en las hojas de cálculo.
 - Una conversión de moneda muestra 7 cifras como mucho, porque las tasas traen unas seis.
+- Al reutilizar un resultado del historial tras cambiar de grados a radianes, se escriben sus cifras y no la expresión, que ahora daría otro número.
+- Las celdas con fracciones son exactas en matrices y sistemas. Con raíces o π, lo que queda 40 cifras por debajo de las celdas cuenta como cero.
+- En ecuaciones periódicas se busca en dos vueltas a cada lado; con restos o redondeos, entre −20 y 20. Kalky avisa de que puede haber más.
+- Un trabajo nuevo cancela el anterior de la misma página, para que un cálculo lento no haga esperar.
 
 ## Paquetes
 
@@ -54,5 +58,5 @@ Sesión Wayland virtual en el Ryzen de Alejo, sin límite de hilos, con `tests/s
 
 | | Primer dibujo | Memoria privada | CPU en 10 s de reposo |
 |---|---|---|---|
-| Compilación normal | 73 ms | 16 MB | 0 |
-| AppImage | 123 ms | 37 MB | 0 |
+| Compilación normal | 77 ms | 16 MB | 0 |
+| AppImage | 136 ms | 38 MB | 0 |

@@ -276,10 +276,11 @@ Window::Window()
         if (which == 0) {
             const int at = i->data(Payload).toInt();
             if (at >= m_history->items.size()) return;
-            if (m_mode > 1) setMode(0);
+            if (page() != m_calc || m_stack->currentWidget() != m_calc) setMode(m_mode < 2 ? m_mode : 0);
             m_calc->useEntry(m_history->items[at]);
         } else {
             const QString t = i->data(Payload).toString();
+            if (m_stack->currentWidget() != page()) setMode(m_mode); // Settings was open
             if (!page()->insertText(t)) { setMode(1); m_calc->insertText(t); }
         }
     };
@@ -587,6 +588,7 @@ void Window::showSettings()
             c->setChecked(App::get().settings->value(key, on).toBool());
             connect(c, &QCheckBox::toggled, this, [key](bool b) { App::get().settings->setValue(key, b); App::get().reload(); });
             v->addWidget(c);
+            return c;
         };
         section("Appearance");
         v->addWidget(lookCards(this));
@@ -598,7 +600,7 @@ void Window::showSettings()
         row("Digits shown", setting("digits", "14", {{"6", "6"}, {"10", "10"}, {"14", "14"}, {"20", "20"}, {"30", "30"}, {"50", "50"}}, "Digits shown", this, false));
         row("Notation", setting("notation", "0", {{"Automatic", "0"}, {"Scientific", "1"}, {"Engineering", "2"}}, "Notation", this));
         section("Privacy");
-        check("Keep the history when closing", "keepHistory", true);
+        connect(check("Keep the history when closing", "keepHistory", true), &QCheckBox::toggled, m_history, &History::keep);
         check("Tell me when there is a new version", "updates", true);
         auto *n = new QLabel(T("Kalky only uses the internet for exchange rates and to look for new versions."));
         n->setWordWrap(true);

@@ -19,7 +19,7 @@ int main()
             const QStringList rows = t.split(u'|');
             Matrix m(int(rows.size()), int(rows[0].split(u' ').size()));
             for (int r = 0; r < m.rows; ++r)
-                for (int c = 0; c < m.cols; ++c) m.at(r, c) = *readNumber(rows[r].split(u' ')[c], u'.').q;
+                for (int c = 0; c < m.cols; ++c) { const Number1 n = readNumber(rows[r].split(u' ')[c], u'.'); m.at(r, c) = *n.q; m.approximate |= n.approximate; }
             return m;
         };
         auto show = [&](const QVector<Q> &v) { for (const Q &q : v) out << QString::fromStdString(q.get_str()) << ' '; };

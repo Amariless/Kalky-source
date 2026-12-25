@@ -5,7 +5,9 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <gmpxx.h>
 #include <memory>
+#include <optional>
 
 namespace calc {
 
@@ -48,6 +50,7 @@ struct Value {
     QString what;
     Dec re, im;
     QString fraction; // "22/7" when the result is exactly that
+    std::optional<mpq_class> exact; // when it is a fraction
     QString canon;    // the exact value again, to go on calculating with it
     bool ok() const { return err == Err::None; }
 };

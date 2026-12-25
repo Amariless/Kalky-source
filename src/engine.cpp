@@ -7,7 +7,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <gmpxx.h>
 #include <functional>
 
 namespace calc {
@@ -487,6 +486,7 @@ Value run(const QString &canon, int maxMs)
     if (!v.ok()) return v;
     if (m.isNumber() && m.number().isRational()) {
         const mpq_t &q = m.number().internalRational();
+        v.exact = mpq_class(q);
         const QString a = QString::fromLatin1(text(mpq_numref(q))), b = QString::fromLatin1(text(mpq_denref(q)));
         v.canon = QStringLiteral("((%1)/(%2))").arg(a, b);
         if (b != u"1" && a.size() + b.size() < 24) v.fraction = a + u'/' + b;
@@ -760,6 +760,13 @@ bool contains(const Node &n, Node::Kind k)
     for (const auto &c : n.kids) if (contains(*c, k)) return true;
     return false;
 }
+bool steps(const Node &n) // jumps from value to value as x moves
+{
+    static const QStringList jumpy{"mod", "floor", "ceil", "trunc", "frac", "round", "sign", "gcd", "lcm"};
+    if ((n.kind == Node::Mod || (n.kind == Node::Func && jumpy.contains(n.text))) && contains(n, Node::Var)) return true;
+    for (const auto &c : n.kids) if (steps(*c)) return true;
+    return false;
+}
 bool repeats(const Node &n) // sin, cos or tan of something with x
 {
     if (n.kind == Node::Func && (n.text == u"sin" || n.text == u"cos" || n.text == u"tan") && contains(n, Node::Var)) return true;
@@ -829,12 +836,35 @@ Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
     // Trigonometric equations repeat for ever: two turns each way.
     const bool periodic = repeats(*f);
     const double turn = angle == Angle::Deg ? 360 : angle == Angle::Grad ? 400 : 2 * M_PI;
-    const double near_ = periodic ? 2 * turn : 100;
+    const bool jumps = steps(*f);
+    const double near_ = jumps ? 20 : periodic ? 2.001 * turn : 100;
     QVector<double> grid;
     for (int i = -4000; i <= 4000; ++i) grid.push_back((i + 0.137) * near_ / 4000);
-    if (!periodic)
+    if (!periodic && !jumps)
         for (double g = 101; g < 1e7; g *= 1.02) { grid.push_back(g); grid.push_front(-g); }
-    if (periodic) odd = true;
+    if (periodic || jumps) odd = true;
+    // Where the curve only touches zero there is no change of sign: try the
+    // whole numbers and the notable angles.
+    if (odd) {
+        QStringList notable;
+        auto attempt = [&](double x, const QString &canon_) {
+            const double size = std::max(std::fabs(quick(*f, x + 0.3, angle)), std::fabs(quick(*f, x - 0.3, angle)));
+            if (std::fabs(quick(*f, x, angle)) <= 1e-9 * (std::isfinite(size) ? std::max(size, 1.0) : 1.0) && !known(x)) notable << canon_;
+        };
+        for (int i = -50; i <= 50; ++i) attempt(i, QStringLiteral("(%1)").arg(i));
+        if (periodic)
+            for (int i = -48; i <= 48; ++i)
+                if (i || angle != Angle::Rad) // 0 is a whole number already
+                    attempt(i * turn / 24, angle == Angle::Rad ? QStringLiteral("(%1*pi/12)").arg(i) : QStringLiteral("(%1*%2/24)").arg(i).arg(int(turn)));
+        // True almost everywhere: a list of whole numbers would mislead.
+        if (notable.size() <= 24)
+            for (const QString &x : std::as_const(notable)) {
+                const Value v = run(x, 500);
+                if (!v.ok() || known(toDouble(v.re))) continue;
+                const Value res = residual(x);
+                if (res.ok() && res.re.zero() && res.im.zero()) { s.values.push_back(v); s.searched = true; }
+            }
+    }
     double px = grid[0], py = quick(*f, px, angle);
     for (int i = 1; i < grid.size() && s.values.size() < 50 && clock.left() > 0; ++i) {
         const double x = grid[i], y = quick(*f, x, angle);
@@ -862,6 +892,7 @@ Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
                     x1 = canonDec(nx.re, 50);
                     v = nx;
                 }
+                if (v.ok() && v.re.exp < -30) { x1 = QStringLiteral("(0)"); v = run(x1, 500); } // noise around zero
                 if (v.ok() && !v.canon.isEmpty() && !known(toDouble(v.re))) {
                     const Value res = residual(x1);
                     if (res.ok() && nearZero(res.re) && nearZero(res.im)) {
@@ -985,6 +1016,12 @@ QString cleanPaste(QString t, QChar decimal)
     static const QRegularExpression thousands(QStringLiteral("(?<=\\d)[\\s\\x{00a0}\\x{202f}\\x{2009}'’_](?=\\d{3}(?!\\d))"));
     t.remove(thousands);
     t.replace(QRegularExpression(QStringLiteral("[$€£¥\\r\\n\\t\\x{00a0}\\x{202f}\\x{2009}]")), QStringLiteral(" "));
+    // Inside a function the comma may separate arguments: max(1,2).
+    static const QRegularExpression call(QStringLiteral("[A-Za-z0-9]\\(")), points(QStringLiteral("\\d\\.(?!\\d{3}(?!\\d))\\d+"));
+    if (t.contains(call) && t.contains(u',') && !t.contains(u';')) {
+        if (decimal == u'.') t = relocalize(t, u'.', u'.');
+        else if (t.contains(points)) t = relocalize(t, u'.', u',');
+    }
     static const QRegularExpression num(QStringLiteral("\\d[\\d.,]*\\d|[.,]\\d+"));
     QString out;
     qsizetype from = 0;
@@ -994,6 +1031,9 @@ QString cleanPaste(QString t, QChar decimal)
         from = m.capturedEnd();
         QString s = m.captured();
         const qsizetype dots = s.count(u'.'), commas = s.count(u',');
+        // 1,234,567.8 or 1.234.567,8; "1,2,3" is a list, not a number.
+        static const QRegularExpression sound(QStringLiteral("^(\\d{1,3}(,\\d{3})+(\\.\\d*)?|\\d{1,3}(\\.\\d{3})+(,\\d*)?|\\d*[.,]?\\d*)$"));
+        if (!sound.match(s).hasMatch()) { out += s; continue; }
         QChar dec; // which one is the decimal separator in this number
         if (dots && commas) dec = s.lastIndexOf(u'.') > s.lastIndexOf(u',') ? u'.' : u',';
         else if (dots > 1 || commas > 1) dec = QChar(0);

@@ -50,36 +50,46 @@ History::History(QObject *parent) : QObject(parent)
     f.close();
     if (items.size() > 1200) { // trim now and then
         items = items.mid(items.size() - 1000);
-        rewrite();
+        edit([](QList<QByteArray> &l) { l = l.mid(std::max<qsizetype>(0, l.size() - 1000)); });
     }
 }
+static bool kept() { return App::get().settings->value("keepHistory", true).toBool(); }
 void History::add(const Entry &e)
 {
     items.push_back(e);
-    if (items.size() > 1200) { items = items.mid(items.size() - 1000); rewrite(); Q_EMIT changed(); return; }
     QFile f(m_path);
-    if (App::get().settings->value("keepHistory", true).toBool() && f.open(QIODevice::Append)) f.write(toLine(e));
+    if (kept() && f.open(QIODevice::Append)) f.write(toLine(e));
     Q_EMIT changed();
 }
 void History::remove(int i)
 {
     if (i < 0 || i >= items.size()) return;
-    items.removeAt(i);
-    rewrite();
+    const QByteArray line = toLine(items.takeAt(i));
+    edit([&](QList<QByteArray> &l) { if (const auto at = l.lastIndexOf(line); at >= 0) l.removeAt(at); });
     Q_EMIT changed();
 }
 void History::clear()
 {
     items.clear();
-    rewrite();
+    edit([](QList<QByteArray> &l) { l.clear(); });
     Q_EMIT changed();
 }
-void History::rewrite()
+void History::keep(bool on)
 {
+    edit([&](QList<QByteArray> &l) {
+        l.clear();
+        if (on) for (const Entry &e : std::as_const(items)) l << toLine(e);
+    });
+}
+// Works on what the file says now: another window may have written to it.
+void History::edit(const std::function<void(QList<QByteArray> &)> &change)
+{
+    QList<QByteArray> lines;
+    if (QFile f(m_path); f.open(QIODevice::ReadOnly)) while (!f.atEnd()) lines << f.readLine();
+    change(lines);
     QSaveFile f(m_path);
     if (!f.open(QIODevice::WriteOnly)) return;
-    if (App::get().settings->value("keepHistory", true).toBool())
-        for (const Entry &e : std::as_const(items)) f.write(toLine(e));
+    for (const QByteArray &l : std::as_const(lines)) f.write(l);
     f.commit();
 }
 QString History::localExpr(const Entry &e) { return relocalize(e.expr, u'.', App::get().decimal()); }
@@ -231,7 +241,7 @@ CalcPage::CalcPage(History *h, QWidget *parent) : Page(parent), m_history(h)
         m_angle->setToolTip(T("Angles in") + u' ' + T(names[a]).toLower() + QStringLiteral(" (F8)"));
         live();
     };
-    connect(&App::get(), &App::angleChanged, this, angle);
+    connect(&App::get(), &App::angleChanged, this, [this, angle] { m_committed = false; angle(); });
     connect(&App::get(), &App::languageChanged, this, [this, angle] {
         for (Key *k : std::as_const(m_all))
             if (const QByteArray n = k->property("name").toByteArray(); !n.isEmpty()) { k->setAccessibleName(T(n)); k->setToolTip(T(n)); }

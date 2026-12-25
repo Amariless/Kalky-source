@@ -8,14 +8,7 @@ namespace calc {
 std::optional<Q> toQ(const Value &v)
 {
     if (!v.ok() || !v.im.zero()) return {};
-    if (v.canon.startsWith(u"((") && !v.re.more) { // ((n)/(d)), written by the engine
-        const QString s = v.canon.mid(2, v.canon.size() - 4);
-        const qsizetype cut = s.indexOf(u")/(");
-        if (cut > 0) {
-            Q q;
-            if (q.set_str((s.left(cut) + u'/' + s.mid(cut + 3)).toStdString(), 10) == 0) { q.canonicalize(); return q; }
-        }
-    }
+    if (v.exact) return v.exact;
     if (v.re.zero()) return Q(0);
     if (std::labs(v.re.exp) > 100000) return {};
     mpz_class n(v.re.digits.toStdString(), 10), p;
@@ -37,7 +30,7 @@ Number1 readNumber(const QString &text, QChar decimal, Angle angle)
     const Value v = evaluate(text, decimal, angle);
     if (!v.ok()) return {{}, v.err};
     auto q = toQ(v);
-    return {q, q ? Err::None : Err::Domain};
+    return {q, q ? Err::None : Err::Domain, !v.exact};
 }
 
 // ---- statistics ---------------------------------------------------------------
@@ -111,25 +104,49 @@ Regression regress(const QVector<Q> &x, const QVector<Q> &y)
 
 // ---- matrices -------------------------------------------------------------------
 
+Q Matrix::tolerance() const
+{
+    if (!approximate) return 0;
+    Q most = 0;
+    for (const Q &q : v) most = std::max(most, Q(abs(q)));
+    mpz_class p;
+    mpz_ui_pow_ui(p.get_mpz_t(), 10, 40);
+    return most / p;
+}
+static Matrix cleaned(Matrix m, const Q &tolerance)
+{
+    if (tolerance > 0) for (Q &q : m.v) if (abs(q) <= tolerance) q = 0;
+    return m;
+}
+
 std::optional<Matrix> add(const Matrix &a, const Matrix &b, int sign)
 {
     if (a.rows != b.rows || a.cols != b.cols) return {};
     Matrix m = a;
+    m.approximate = a.approximate || b.approximate;
+    const Q none = m.approximate ? Q(std::max(a.tolerance(), b.tolerance())) : Q(0);
     for (int i = 0; i < m.v.size(); ++i) m.v[i] += sign * b.v[i];
-    return m;
+    return cleaned(m, none);
 }
 std::optional<Matrix> mul(const Matrix &a, const Matrix &b)
 {
     if (a.cols != b.rows) return {};
     Matrix m(a.rows, b.cols);
+    m.approximate = a.approximate || b.approximate;
     for (int r = 0; r < a.rows; ++r)
         for (int c = 0; c < b.cols; ++c)
             for (int k = 0; k < a.cols; ++k) m.at(r, c) += a.at(r, k) * b.at(k, c);
-    return m;
+    if (!m.approximate) return m;
+    Matrix x = a, y = b; // the largest products there can be
+    x.approximate = y.approximate = true;
+    mpz_class p;
+    mpz_ui_pow_ui(p.get_mpz_t(), 10, 40);
+    return cleaned(m, x.tolerance() * y.tolerance() * p);
 }
 Matrix transpose(const Matrix &a)
 {
     Matrix m(a.cols, a.rows);
+    m.approximate = a.approximate;
     for (int r = 0; r < a.rows; ++r)
         for (int c = 0; c < a.cols; ++c) m.at(c, r) = a.at(r, c);
     return m;
@@ -137,10 +154,11 @@ Matrix transpose(const Matrix &a)
 std::optional<Q> determinant(Matrix a)
 {
     if (a.rows != a.cols || !a.rows) return {};
+    const Q none = a.tolerance();
     Q det = 1;
     for (int c = 0; c < a.cols; ++c) {
         int p = c;
-        while (p < a.rows && a.at(p, c) == 0) ++p;
+        while (p < a.rows && abs(a.at(p, c)) <= none) ++p;
         if (p == a.rows) return Q(0);
         if (p != c) { det = -det; for (int k = 0; k < a.cols; ++k) std::swap(a.at(p, k), a.at(c, k)); }
         det *= a.at(c, c);
@@ -153,10 +171,11 @@ std::optional<Q> determinant(Matrix a)
 }
 Matrix reduced(Matrix a, int *rank)
 {
+    const Q none = a.tolerance();
     int row = 0;
     for (int c = 0; c < a.cols && row < a.rows; ++c) {
         int p = row;
-        while (p < a.rows && a.at(p, c) == 0) ++p;
+        while (p < a.rows && abs(a.at(p, c)) <= none) ++p;
         if (p == a.rows) continue;
         for (int k = 0; k < a.cols; ++k) std::swap(a.at(p, k), a.at(row, k));
         const Q lead = a.at(row, c);
@@ -169,13 +188,14 @@ Matrix reduced(Matrix a, int *rank)
         ++row;
     }
     if (rank) *rank = row;
-    return a;
+    return cleaned(a, none);
 }
 std::optional<Matrix> inverse(const Matrix &a)
 {
     if (a.rows != a.cols || *determinant(a) == 0) return {};
     const int n = a.rows;
     Matrix w(n, 2 * n);
+    w.approximate = a.approximate;
     for (int r = 0; r < n; ++r) {
         for (int c = 0; c < n; ++c) w.at(r, c) = a.at(r, c);
         w.at(r, n + r) = 1;
