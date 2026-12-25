@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.21)
+project(Kalky VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+option(KALKY_TESTS "Build the tests" OFF)
+option(KALKY_STATIC_ENGINE "Link libqalculate statically" OFF)
+
+find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(QALC REQUIRED IMPORTED_TARGET libqalculate>=5.5)
+
+add_library(engine STATIC src/engine.h src/engine.cpp src/tools.h src/tools.cpp)
+target_link_libraries(engine PUBLIC Qt6::Core)
+if(KALKY_STATIC_ENGINE)
+    target_include_directories(engine PRIVATE ${QALC_STATIC_INCLUDE_DIRS})
+    target_link_libraries(engine PUBLIC ${QALC_STATIC_LIBRARY_DIRS_FLAGS} -L/opt/qalc/lib
+        -Wl,-Bstatic -lqalculate -lxml2 -lmpfr -lgmp -Wl,-Bdynamic -lpthread -lm)
+else()
+    target_link_libraries(engine PUBLIC PkgConfig::QALC mpfr gmp)
+endif()
+
+if(KALKY_TESTS)
+    add_executable(batch tests/batch.cpp resources/kalky.qrc)
+    target_link_libraries(batch PRIVATE engine)
+endif()
