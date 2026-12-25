@@ -38,6 +38,7 @@ Qt Widgets gana en todo, funciona desde Qt 6.2 (Ubuntu 22.04) y sirve para Windo
 - Monedas: open.er-api.com (más de 160, incluidas las latinoamericanas que el BCE no publica; pide atribución). Solo se consulta al abrir Monedas y se guarda la última respuesta.
 - La numeración trabaja con enteros de 8 a 64 bits con desbordamiento, como un procesador.
 - Un solo .deb y un solo .rpm, compilados en Ubuntu 22.04 con el Qt de la distro.
+- El paquete de Arch sale del .deb (`build-arch.sh`), con el motor incluido: con la libqalculate de Arch dejaría de abrir cada vez que la actualicen. El PKGBUILD sigue ahí para quien prefiera compilar.
 - Sin teclas de memoria (M+, MR): el historial y `Ans` hacen lo mismo y se ven.
 - Las gráficas usan siempre radianes. Las ecuaciones muestran solo soluciones reales, y cada una se comprueba sustituyéndola; si la búsqueda es numérica, Kalky avisa de que puede haber más.
 - Los cuartiles son inclusivos, como `QUARTILE.INC` en las hojas de cálculo.

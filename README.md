@@ -43,7 +43,7 @@ Calculations and history stay on your computer. Kalky connects to the internet f
 
 ## Install
 
-Every release has an AppImage (any distribution), a `.deb` (Ubuntu 22.04 or newer, Debian 13) and an `.rpm` (Fedora, openSUSE). On Arch, run `makepkg -si` in `packaging/linux`.
+Downloads are in [Amariless/Kalky](https://github.com/Amariless/Kalky/releases/latest): an AppImage (any distribution), a `.deb` (Ubuntu 22.04 or newer, Debian 13), an `.rpm` (Fedora, openSUSE) and a package for Arch. To build the Arch package from source, run `makepkg -si` in `packaging/linux`.
 
 ## Build
 
