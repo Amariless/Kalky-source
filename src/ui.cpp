@@ -28,10 +28,9 @@ QString systemLanguage()
     return QStringLiteral("en");
 }
 
-static void loadLanguage(QString code)
+static void loadLanguage(int language)
 {
-    if (code.isEmpty()) code = systemLanguage();
-    g_language = std::max(0, int(languages().indexOf(code)));
+    g_language = language;
     g_texts.clear();
     if (!g_language) return;
     QFile f(QStringLiteral(":/i18n.tsv"));
@@ -100,6 +99,7 @@ Look makeLook(Look::Kind kind, const QString &theme)
 {
     Look l;
     l.kind = kind;
+    l.theme = theme;
     l.dark = theme == u"dark" || (theme != u"light" && systemIsDark());
     if (l.dark) {
         l.window = 0x1D1F23; l.display = 0x16181B; l.key = 0x2C2F35; l.op = 0x24272C; l.text = 0xECEEF1;
@@ -156,11 +156,9 @@ Look makeLook(Look::Kind kind, const QString &theme)
     return l;
 }
 
-static void applyLook()
+static void applyLook(const Look &l)
 {
-    QSettings &s = *App::get().settings;
-    g_look = makeLook(Look::Kind(std::clamp(s.value("look", 0).toInt(), 0, 3)), s.value("theme", "system").toString());
-    const Look &l = g_look;
+    g_look = l;
     QPalette p;
     const QColor field = l.kind == Look::Native ? l.display : mix(l.window, l.dark ? Qt::black : Qt::white, l.dark ? 0.3 : 0.55);
     const QColor button = l.kind == Look::Native ? l.key : mix(l.window, l.text, 0.1);
@@ -222,6 +220,7 @@ App::App()
 
 void App::stop()
 {
+    calc::abort();
     m_thread.quit();
     if (!m_thread.wait(300)) { // a long calculation: nobody is waiting for it now
         settings->sync();
@@ -229,24 +228,64 @@ void App::stop()
     }
 }
 
+quint64 App::cancel(QObject *context)
+{
+    QMutexLocker l(&m_lock);
+    m_newest[context] = ++m_count;
+    if (m_running == context) calc::abort();
+    return m_count;
+}
+bool App::begin(QObject *context, quint64 id)
+{
+    QMutexLocker l(&m_lock);
+    if (m_newest.value(context) != id) return false;
+    m_running = context;
+    calc::allow();
+    return true;
+}
+void App::end()
+{
+    QMutexLocker l(&m_lock);
+    m_running = nullptr;
+    m_idle.wakeAll();
+}
+void App::quiet()
+{
+    QMutexLocker l(&m_lock);
+    for (quint64 &id : m_newest) id = ++m_count;
+    if (m_running) calc::abort();
+    while (m_running) m_idle.wait(&m_lock);
+}
+
 void App::reload()
 {
-    loadLanguage(settings->value("language").toString());
+    QString code = settings->value("language").toString();
+    if (code.isEmpty()) code = systemLanguage();
+    const int language = std::max(0, int(languages().indexOf(code)));
     const QLocale loc = QLocale::system();
     const QString numbers = settings->value("numbers", "system").toString();
     QString dec = loc.decimalPoint(), group = loc.groupSeparator();
     if (numbers == u"point") { dec = u'.'; group = u','; }
     else if (numbers == u"comma") { dec = u','; group = u'.'; }
     else if (numbers == u"space") { group = QChar(0x202f); }
-    format.decimal = dec == u"," ? u',' : u'.';
-    if (group.isEmpty() || group == QString(format.decimal)) group = QChar(0x202f);
-    format.group = settings->value("grouping", true).toBool() ? group : QString();
-    format.digits = std::clamp(settings->value("digits", 14).toInt(), 4, 50);
-    format.notation = Format::Notation(std::clamp(settings->value("notation", 0).toInt(), 0, 2));
+    Format f;
+    f.decimal = dec == u"," ? u',' : u'.';
+    if (group.isEmpty() || group == QString(f.decimal)) group = QChar(0x202f);
+    f.group = settings->value("grouping", true).toBool() ? group : QString();
+    f.digits = std::clamp(settings->value("digits", 14).toInt(), 4, 50);
+    f.notation = Format::Notation(std::clamp(settings->value("notation", 0).toInt(), 0, 2));
     angle = Angle(std::clamp(settings->value("angle", 0).toInt(), 0, 2));
-    applyLook();
-    Q_EMIT lookChanged();
-    Q_EMIT formatChanged();
+    const Look l = makeLook(Look::Kind(std::clamp(settings->value("look", 0).toInt(), 0, 3)), settings->value("theme", "system").toString());
+
+    const bool newLanguage = language != g_language, newFormat = newLanguage || f != format, newLook = l != g_look;
+    if (newFormat) {
+        quiet();
+        format = f;
+        if (newLanguage) loadLanguage(language);
+    }
+    if (newLook) { applyLook(l); Q_EMIT lookChanged(); }
+    if (newLanguage) Q_EMIT languageChanged();
+    if (newFormat) Q_EMIT formatChanged();
 }
 
 void App::setAngle(Angle a)
@@ -335,8 +374,16 @@ QPointer<NumEdit> NumEdit::last;
 NumEdit::NumEdit(QWidget *parent) : QLineEdit(parent)
 {
     setMaxLength(20000);
-    setContextMenuPolicy(Qt::DefaultContextMenu);
-    connect(this, &QObject::destroyed, this, [] {});
+    connect(&App::get(), &App::formatChanged, this, [this, was = App::get().decimal()]() mutable {
+        const QChar now = App::get().decimal();
+        if (now != was && !raw) {
+            const QSignalBlocker b(this); // it still says the same
+            const int at = cursorPosition();
+            setText(relocalize(text(), was, now));
+            setCursorPosition(at);
+        }
+        was = now;
+    });
 }
 
 void NumEdit::type(const QString &s)
@@ -354,7 +401,6 @@ void NumEdit::pasteClean()
 {
     const QString t = QGuiApplication::clipboard()->text();
     insert(raw ? t.simplified() : cleanPaste(t.left(maxLength()), App::get().decimal()));
-    Q_EMIT pasted();
 }
 
 void NumEdit::keyPressEvent(QKeyEvent *e)
@@ -504,16 +550,20 @@ void Key::paintEvent(QPaintEvent *)
 
 // ---- results ----------------------------------------------------------------------------------
 
-QFont displayFont(const QString &text, qreal px)
+QString segmentFamily()
 {
-    static const QString segments = [] {
+    static const QString family = [] {
         const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/DSEG14Classic-Regular.ttf"));
         return id < 0 ? QString() : QFontDatabase::applicationFontFamilies(id).value(0);
     }();
+    return family;
+}
+QFont displayFont(const QString &text, qreal px)
+{
     QFont f = QApplication::font();
-    if ((look().kind == Look::Pocket || look().kind == Look::Fluorescent) && !segments.isEmpty()) {
+    if ((look().kind == Look::Pocket || look().kind == Look::Fluorescent) && !segmentFamily().isEmpty()) {
         static const QRegularExpression ok(QStringLiteral("^[0-9A-Z.,+\\-/ ]*$"));
-        if (ok.match(text).hasMatch()) { f = QFont(segments); px *= 0.8; }
+        if (ok.match(text).hasMatch()) { f = QFont(segmentFamily()); px *= 0.8; }
     }
     f.setPixelSize(std::max(9, int(px)));
     return f;
@@ -557,6 +607,11 @@ void ResultLabel::set(const QString &text, const QString &copy, bool dim, bool e
     update();
 }
 
+void ResultLabel::setValue(const Value &v, const Format &f, bool dim)
+{
+    if (v.ok()) set(calc::format(v, f), plain(v, f), dim);
+    else set(errorText(v.err, v.what), {}, false, true);
+}
 void ResultLabel::setNote(const QString &t)
 {
     m_savedNote = t;

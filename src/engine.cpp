@@ -4,7 +4,10 @@
 
 #include <QHash>
 #include <QRegularExpression>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <gmpxx.h>
 #include <functional>
 
 namespace calc {
@@ -311,6 +314,15 @@ EvaluationOptions options(bool exact)
 enum class Fit { Good, Wider, Bad };
 constexpr int Certain = 60; // digits kept of an inexact result
 
+QByteArray text(mpz_srcptr z) { return QByteArray::fromStdString(mpz_class(z).get_str()); }
+
+// A decimal number as canonical text.
+QString canonDec(const Dec &d, int maxDigits)
+{
+    return d.zero() ? QStringLiteral("(0)")
+        : QStringLiteral("(%1(0.%2E%3))").arg(d.neg ? "0-" : "", QString::fromLatin1(d.digits.left(maxDigits))).arg(d.exp);
+}
+
 // Digits of an exact fraction, cut after `max` of them.
 Dec digitsOf(const mpq_t q, size_t max)
 {
@@ -322,11 +334,7 @@ Dec digitsOf(const mpq_t q, size_t max)
     mpz_abs(n, mpq_numref(q));
     mpz_set(m, mpq_denref(q));
     if (mpz_cmp_ui(m, 1) == 0) {
-        char *s = mpz_get_str(nullptr, 10, n);
-        d.digits = s;
-        void (*fr)(void *, size_t);
-        mp_get_memory_functions(nullptr, nullptr, &fr);
-        fr(s, strlen(s) + 1);
+        d.digits = text(n);
         d.exp = d.digits.size();
     } else {
         // Scale so that the whole part of n/m has at least max digits.
@@ -336,11 +344,7 @@ Dec digitsOf(const mpq_t q, size_t max)
         if (shift >= 0) mpz_mul(n, n, r); else mpz_mul(m, m, r);
         mpz_tdiv_qr(n, r, n, m);
         d.more = mpz_sgn(r) != 0;
-        char *s = mpz_get_str(nullptr, 10, n);
-        d.digits = s;
-        void (*fr)(void *, size_t);
-        mp_get_memory_functions(nullptr, nullptr, &fr);
-        fr(s, strlen(s) + 1);
+        d.digits = text(n);
         d.exp = d.digits.size() - shift;
     }
     mpz_clears(n, m, r, nullptr);
@@ -405,11 +409,14 @@ Fit digitsOf(const Number &nr, Dec &d, bool last)
     return fit;
 }
 
+std::atomic<bool> stopped{false};
+
 struct Clock { // one time budget for several steps
     std::chrono::steady_clock::time_point end;
     explicit Clock(int ms) : end(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms)) {}
     int left() const
     {
+        if (stopped) return 0;
         return int(std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count());
     }
 };
@@ -479,29 +486,15 @@ Value run(const QString &canon, int maxMs)
     v = number(m, source, clock);
     if (!v.ok()) return v;
     if (m.isNumber() && m.number().isRational()) {
-        const Number &n = m.number();
-        const Number num = n.numerator(), den = n.denominator();
-        PrintOptions po;
-        po.min_exp = EXP_NONE;
-        po.number_fraction_format = FRACTION_FRACTIONAL;
-        char *a = mpz_get_str(nullptr, 10, mpq_numref(n.internalRational()));
-        char *b = mpz_get_str(nullptr, 10, mpq_denref(n.internalRational()));
-        v.canon = QStringLiteral("((%1)/(%2))").arg(QString::fromLatin1(a), QString::fromLatin1(b));
-        if (strcmp(b, "1") && strlen(a) + strlen(b) < 24) v.fraction = QString::fromLatin1(a) + u'/' + QString::fromLatin1(b);
-        void (*fr)(void *, size_t);
-        mp_get_memory_functions(nullptr, nullptr, &fr);
-        fr(a, strlen(a) + 1);
-        fr(b, strlen(b) + 1);
+        const mpq_t &q = m.number().internalRational();
+        const QString a = QString::fromLatin1(text(mpq_numref(q))), b = QString::fromLatin1(text(mpq_denref(q)));
+        v.canon = QStringLiteral("((%1)/(%2))").arg(a, b);
+        if (b != u"1" && a.size() + b.size() < 24) v.fraction = a + u'/' + b;
     } else {
         v.canon = u'(' + canon + u')';
     }
-    if (v.canon.size() > 4000) { // too long to carry along: its digits do
-        auto text = [](const Dec &d) {
-            return d.zero() ? QStringLiteral("0")
-                : QStringLiteral("(%1(0.%2E%3))").arg(d.neg ? "-" : "", QString::fromLatin1(d.digits.left(Certain))).arg(d.exp);
-        };
-        v.canon = QStringLiteral("(%1+i*%2)").arg(text(v.re), text(v.im));
-    }
+    if (v.canon.size() > 4000) // too long to carry along: its digits do
+        v.canon = QStringLiteral("(%1+i*%2)").arg(canonDec(v.re, Certain), canonDec(v.im, Certain));
     return v;
 }
 
@@ -520,23 +513,23 @@ Parsed parse(const QString &text, QChar decimal, bool allowX)
     return std::move(p.out);
 }
 
-QString toCanon(const Node &n, Angle angle, const QString &ans)
+QString toCanon(const Node &n, Angle angle, const QString &value)
 {
-    auto k = [&](size_t i) { return toCanon(*n.kids[i], angle, ans); };
+    auto k = [&](size_t i) { return toCanon(*n.kids[i], angle, value); };
     auto two = [&](const char *op) { return u'(' + k(0) + QLatin1String(op) + k(1) + u')'; };
     auto modulo = [&] { return QStringLiteral("(%1-%2*floor(%1/%2))").arg(k(0), k(1)); };
     switch (n.kind) {
     case Node::Num: return u'(' + n.text + u')';
     case Node::Const:
         return n.text == u"phi" ? QStringLiteral("((1+sqrt(5))/2)") : u'(' + n.text + u')';
-    case Node::Var: return QStringLiteral("x");
-    case Node::Ans: return ans.isEmpty() ? QStringLiteral("(0)") : ans;
+    case Node::Var: return value.isEmpty() ? QStringLiteral("x") : value;
+    case Node::Ans: return value.isEmpty() ? QStringLiteral("(0)") : value;
     case Node::Neg: return QStringLiteral("(0-") + k(0) + u')';
     case Node::Add:
     case Node::Sub: // 50 + 10 % adds ten per cent of 50
         if (n.kids[1]->kind == Node::Percent)
             return QStringLiteral("(%1*(1%2%3/100))").arg(k(0), QString(n.kind == Node::Add ? u'+' : u'-'),
-                                                          toCanon(*n.kids[1]->kids[0], angle, ans));
+                                                          toCanon(*n.kids[1]->kids[0], angle, value));
         return two(n.kind == Node::Add ? "+" : "-");
     case Node::Mul: return two("*");
     case Node::Div: return two("/");
@@ -669,7 +662,12 @@ Value evaluate(const QString &text, QChar decimal, Angle angle, const QString &a
 
 Value evaluateCanon(const QString &canon, int maxMs) { return run(canon, maxMs); }
 
-void abort() { if (CALCULATOR) CALCULATOR->abort(); }
+void abort()
+{
+    stopped = true;
+    if (CALCULATOR) CALCULATOR->abort();
+}
+void allow() { stopped = false; }
 
 double quick(const Node &n, double x, Angle angle)
 {
@@ -762,6 +760,12 @@ bool contains(const Node &n, Node::Kind k)
     for (const auto &c : n.kids) if (contains(*c, k)) return true;
     return false;
 }
+bool repeats(const Node &n) // sin, cos or tan of something with x
+{
+    if (n.kind == Node::Func && (n.text == u"sin" || n.text == u"cos" || n.text == u"tan") && contains(n, Node::Var)) return true;
+    for (const auto &c : n.kids) if (repeats(*c)) return true;
+    return false;
+}
 } // namespace
 
 Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
@@ -776,6 +780,7 @@ Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
         if (!*p) { s.err = p->err; s.pos = p->pos + (p == &r ? int(sides[0].size()) + 1 : 0); s.what = p->what; return s; }
     const NodePtr f = mk(Node::Sub, 0, std::move(l.root), mk(Node::Add, 0, std::move(r.root), [] { auto z = mk(Node::Num, 0); z->text = "0"; return z; }()));
     if (!contains(*f, Node::Var)) { s.err = Err::Syntax; return s; }
+    if (contains(*f, Node::Ans)) { s.err = Err::Unknown; s.what = QStringLiteral("Ans"); return s; }
 
     lib();
     CALCULATOR->clearMessages();
@@ -797,13 +802,7 @@ Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
         collect(m, found, odd);
     }
     // f at a value: how far from zero, in high precision.
-    auto residual = [&](const QString &at) {
-        QString c = canon;
-        // The only free-standing x in a canon is the unknown (never part of "exp", "max").
-        static const QRegularExpression x(QStringLiteral("(?<![A-Za-z])x(?![A-Za-z(])"));
-        c.replace(x, at);
-        return run(c, std::max(1, clock.left()));
-    };
+    auto residual = [&](const QString &at) { return run(toCanon(*f, angle, at), std::max(1, clock.left())); };
     auto nearZero = [](const Dec &d) { return d.zero() || d.exp < -20; };
     auto known = [&](double x) {
         for (const Value &v : std::as_const(s.values))
@@ -814,13 +813,7 @@ Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
         Value v = number(sol, sol, clock);
         if (v.err == Err::Timeout) { s.err = v.err; return s; }
         if (!v.ok()) { odd = true; continue; }
-        PrintOptions po;
-        po.min_exp = EXP_NONE;
-        auto lit = [](const Dec &d) {
-            return d.zero() ? QStringLiteral("(0)")
-                : QStringLiteral("(%1(0.%2E%3))").arg(d.neg ? "0-" : "", QString::fromLatin1(d.digits)).arg(d.exp);
-        };
-        v.canon = v.im.zero() ? lit(v.re) : QStringLiteral("(%1+i*%2)").arg(lit(v.re), lit(v.im));
+        v.canon = v.im.zero() ? canonDec(v.re, 1000) : QStringLiteral("(%1+i*%2)").arg(canonDec(v.re, 1000), canonDec(v.im, 1000));
         if (sol.isNumber() && sol.number().isRational()) {
             const Value exact = run(QString::fromStdString(sol.number().numerator().print()) + u'/' + QString::fromStdString(sol.number().denominator().print()), 500);
             if (exact.ok()) { v.canon = exact.canon; v.fraction = exact.fraction; }
@@ -833,63 +826,57 @@ Solutions solve(const QString &text, QChar decimal, Angle angle, int maxMs)
 
     // Look for real roots where the function changes sign, to catch what the
     // algebra missed or could not do.
-    if (!contains(*f, Node::Ans)) {
-        // Trigonometric equations repeat for ever: two turns each way.
-        const bool periodic = canon.contains(QRegularExpression(QStringLiteral("(?<![a-z])(sin|cos|tan)\\(")));
-        const double turn = angle == Angle::Deg ? 360 : angle == Angle::Grad ? 400 : 2 * M_PI;
-        const double near_ = periodic ? 2 * turn : 100;
-        QVector<double> grid;
-        for (int i = -4000; i <= 4000; ++i) grid.push_back((i + 0.137) * near_ / 4000);
-        if (!periodic)
-            for (double g = 101; g < 1e7; g *= 1.02) { grid.push_back(g); grid.push_front(-g); }
-        if (periodic) odd = true;
-        double px = grid[0], py = quick(*f, px, angle);
-        for (int i = 1; i < grid.size() && s.values.size() < 50 && clock.left() > 0; ++i) {
-            const double x = grid[i], y = quick(*f, x, angle);
-            if (std::isfinite(py) && std::isfinite(y) && ((py < 0) != (y < 0))) {
-                double a = px, b = x, fa = py;
-                for (int j = 0; j < 200 && b - a > 0; ++j) {
-                    const double c = a + (b - a) / 2, fc = quick(*f, c, angle);
-                    if (c <= a || c >= b) break;
-                    if ((fc < 0) == (fa < 0)) { a = c; fa = fc; } else b = c;
+    // Trigonometric equations repeat for ever: two turns each way.
+    const bool periodic = repeats(*f);
+    const double turn = angle == Angle::Deg ? 360 : angle == Angle::Grad ? 400 : 2 * M_PI;
+    const double near_ = periodic ? 2 * turn : 100;
+    QVector<double> grid;
+    for (int i = -4000; i <= 4000; ++i) grid.push_back((i + 0.137) * near_ / 4000);
+    if (!periodic)
+        for (double g = 101; g < 1e7; g *= 1.02) { grid.push_back(g); grid.push_front(-g); }
+    if (periodic) odd = true;
+    double px = grid[0], py = quick(*f, px, angle);
+    for (int i = 1; i < grid.size() && s.values.size() < 50 && clock.left() > 0; ++i) {
+        const double x = grid[i], y = quick(*f, x, angle);
+        if (std::isfinite(py) && std::isfinite(y) && ((py < 0) != (y < 0))) {
+            double a = px, b = x, fa = py;
+            for (int j = 0; j < 200 && b - a > 0; ++j) {
+                const double c = a + (b - a) / 2, fc = quick(*f, c, angle);
+                if (c <= a || c >= b) break;
+                if ((fc < 0) == (fa < 0)) { a = c; fa = fc; } else b = c;
+            }
+            const double size = std::max(std::fabs(py), std::fabs(y));
+            if (!known(a) && std::fabs(quick(*f, a, angle)) <= 1e-6 * std::max(size, 1e-300)) {
+                // Secant steps in high precision, from the double.
+                QString x0 = QString::number(a, 'e', 16), x1 = QString::number(b == a ? std::nextafter(a, INFINITY) : b, 'e', 16);
+                auto wrap = [](QString t) { t.replace(u'e', u'E'); return t.startsWith(u'-') ? QStringLiteral("(0-%1)").arg(t.mid(1)) : u'(' + t + u')'; };
+                x0 = wrap(x0); x1 = wrap(x1);
+                Value v;
+                for (int j = 0; j < 8 && clock.left() > 0; ++j) {
+                    const Value f0 = residual(x0), f1 = residual(x1);
+                    if (!f0.ok() || !f1.ok()) break;
+                    if (f1.re.zero() || (f1.re.exp < -45 && f1.im.zero())) { v = run(x1, 500); break; }
+                    const Value nx = run(QStringLiteral("(%1-%2*(%1-%3)/(%2-%4))").arg(x1, canonDec(f1.re, 50), x0, canonDec(f0.re, 50)), std::max(1, clock.left()));
+                    if (!nx.ok() || !nx.im.zero()) break;
+                    x0 = x1;
+                    x1 = canonDec(nx.re, 50);
+                    v = nx;
                 }
-                const double size = std::max(std::fabs(py), std::fabs(y));
-                if (!known(a) && std::fabs(quick(*f, a, angle)) <= 1e-6 * std::max(size, 1e-300)) {
-                    // Secant steps in high precision, from the double.
-                    QString x0 = QString::number(a, 'e', 16), x1 = QString::number(b == a ? std::nextafter(a, INFINITY) : b, 'e', 16);
-                    auto wrap = [](QString t) { t.replace(u'e', u'E'); return t.startsWith(u'-') ? QStringLiteral("(0-%1)").arg(t.mid(1)) : u'(' + t + u')'; };
-                    x0 = wrap(x0); x1 = wrap(x1);
-                    Value v;
-                    for (int j = 0; j < 8 && clock.left() > 0; ++j) {
-                        const Value f0 = residual(x0), f1 = residual(x1);
-                        if (!f0.ok() || !f1.ok()) break;
-                        auto lit = [](const Dec &d) {
-                            return d.zero() ? QStringLiteral("(0)")
-                                : QStringLiteral("(%1(0.%2E%3))").arg(d.neg ? "0-" : "", QString::fromLatin1(d.digits.left(50))).arg(d.exp);
-                        };
-                        if (f1.re.zero() || (f1.re.exp < -45 && f1.im.zero())) { v = run(x1, 500); break; }
-                        const Value nx = run(QStringLiteral("(%1-%2*(%1-%3)/(%2-%4))").arg(x1, lit(f1.re), x0, lit(f0.re)), std::max(1, clock.left()));
-                        if (!nx.ok() || !nx.im.zero()) break;
-                        x0 = x1;
-                        x1 = lit(nx.re);
-                        v = nx;
-                    }
-                    if (v.ok() && !v.canon.isEmpty() && !known(toDouble(v.re))) {
-                        const Value res = residual(x1);
-                        if (res.ok() && nearZero(res.re) && nearZero(res.im)) {
-                            v.canon = x1;
-                            // The last steps leave noise beyond the 30th digit.
-                            if (v.re.digits.size() > 30) { v.re.digits.truncate(30); v.re.more = true; }
-                            v.fraction.clear();
-                            s.values.push_back(v);
-                            s.searched = true;
-                        }
+                if (v.ok() && !v.canon.isEmpty() && !known(toDouble(v.re))) {
+                    const Value res = residual(x1);
+                    if (res.ok() && nearZero(res.re) && nearZero(res.im)) {
+                        v.canon = x1;
+                        // The last steps leave noise beyond the 30th digit.
+                        if (v.re.digits.size() > 30) { v.re.digits.truncate(30); v.re.more = true; }
+                        v.fraction.clear();
+                        s.values.push_back(v);
+                        s.searched = true;
                     }
                 }
             }
-            px = x;
-            py = y;
         }
+        px = x;
+        py = y;
     }
     if (odd && !s.values.isEmpty()) s.searched = true;
     if (odd && s.values.isEmpty()) s.err = clock.left() <= 0 ? Err::Timeout : Err::NoResult;
@@ -954,8 +941,7 @@ QString write(const Dec &full, const Format &f, bool pretty)
         whole_ = digits.left(d.exp).leftJustified(int(d.exp), u'0');
         rest = digits.mid(d.exp);
     }
-    if (pretty && whole_.size() > 3)
-        for (int i = int(whole_.size()) - 3; i > 0; i -= 3) whole_.insert(i, f.group);
+    if (pretty) whole_ = groupDigits(whole_, f.group);
     return sign + whole_ + (rest.isEmpty() ? QString() : f.decimal + rest);
 }
 
@@ -977,6 +963,19 @@ QString both(const Value &v, const Format &f, bool pretty)
 QString format(const Dec &d, const Format &f) { return write(d, f, true); }
 QString format(const Value &v, const Format &f) { return both(v, f, true); }
 QString plain(const Value &v, const Format &f) { return both(v, f, false); }
+
+QString relocalize(QString t, QChar from, QChar to)
+{
+    if (from == u'.') t.replace(u',', u';');
+    return from == to ? t : t.replace(from, to);
+}
+
+QString groupDigits(QString t, const QString &separator, int step)
+{
+    const int first = t.startsWith(u'-') ? 1 : 0;
+    for (int i = int(t.size()) - step; i > first; i -= step) t.insert(i, separator);
+    return t;
+}
 
 QString cleanPaste(QString t, QChar decimal)
 {

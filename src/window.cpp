@@ -81,7 +81,9 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setText(lookName(k));
         connect(&App::get(), &App::languageChanged, this, [this] { setText(lookName(kind)); });
-        connect(&App::get(), &App::lookChanged, this, [this] { update(); });
+        connect(&App::get(), &App::lookChanged, this, [this] { m_look = shown(); update(); });
+        connect(&App::get(), &App::formatChanged, this, [this] { update(); });
+        m_look = shown();
     }
     const Look::Kind kind;
     QSize sizeHint() const override { return {120, 142}; }
@@ -91,7 +93,7 @@ protected:
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const Look l = makeLook(kind, App::get().settings->value("theme", "system").toString());
+        const Look &l = m_look;
         const QRectF card(4, 4, width() - 8, height() - 28);
         p.setPen(QPen(look().line, 1));
         p.setBrush(l.window);
@@ -102,8 +104,7 @@ protected:
         p.drawRoundedRect(screen, 3, 3);
         QFont f = font();
         if (kind == Look::Pocket || kind == Look::Fluorescent) {
-            static const int id = QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/DSEG14Classic-Regular.ttf"));
-            if (id >= 0) f = QFont(QFontDatabase::applicationFontFamilies(id).value(0));
+            f = QFont(segmentFamily());
             f.setPixelSize(12);
         } else f.setPixelSize(16);
         p.setFont(f);
@@ -129,6 +130,9 @@ protected:
         p.setPen(look().text);
         p.drawText(QRect(0, height() - 22, width(), 20), Qt::AlignCenter, QFontMetrics(n).elidedText(text(), Qt::ElideRight, width()));
     }
+private:
+    Look shown() const { return makeLook(kind, App::get().settings->value("theme", "system").toString()); }
+    Look m_look; // finding out the system's theme reads files: not while painting
 };
 
 QWidget *lookCards(QWidget *context)
@@ -154,15 +158,8 @@ QString firstSum()
 
 class MenuButton : public QToolButton // with the arrow that says it opens
 {
-public:
-    QSize sizeHint() const override { return QToolButton::sizeHint(); }
 protected:
-    void paintEvent(QPaintEvent *e) override
-    {
-        QToolButton::paintEvent(e);
-        QPainter p(this);
-        ::icon("down", look().dim).paint(&p, QRect(width() - 26, (height() - 18) / 2, 18, 18));
-    }
+    void paintEvent(QPaintEvent *e) override { QToolButton::paintEvent(e); drawArrow(this); }
 };
 
 struct Option { const char *text, *value; };
@@ -178,8 +175,6 @@ QComboBox *setting(const char *key, const char *fallback, const QVector<Option> 
     QObject::connect(c, &QComboBox::currentIndexChanged, context, [c, key] {
         App::get().settings->setValue(key, c->currentData());
         App::get().reload();
-        if (!strcmp(key, "language")) // after this signal: the list itself is rebuilt
-            QMetaObject::invokeMethod(&App::get(), [] { Q_EMIT App::get().languageChanged(); }, Qt::QueuedConnection);
     });
     return c;
 }
@@ -192,6 +187,7 @@ QComboBox *languageSetting(QWidget *context)
     c->setItemText(0, c->itemText(0).arg(c->itemText(c->findData(systemLanguage()))));
     return c;
 }
+const QVector<Option> numberOptions{{"As in the system", "system"}, {"1,234.56", "point"}, {"1.234,56", "comma"}};
 const QVector<Option> themeOptions{{"Follow the system", "system"}, {"Light", "light"}, {"Dark", "dark"}, {"Desktop colours", "desktop"}};
 
 } // namespace
@@ -266,6 +262,7 @@ Window::Window()
     s->addWidget(m_sideEmpty, 1);
     m_list = new QListWidget;
     m_list->setItemDelegate(new TwoLines(m_list));
+    m_list->setUniformItemSizes(true);
     m_list->setMouseTracking(true);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -328,6 +325,15 @@ Window::Window()
     connect(&App::get(), &App::formatChanged, this, [this] { if (m_panel >= 0) openPanel(m_panel); });
     connect(&App::get(), &App::languageChanged, this, &Window::retranslate);
     connect(&App::get(), &App::lookChanged, this, &Window::retranslate);
+    // A new language needs new widgets. Later: this comes from one of them.
+    connect(&App::get(), &App::languageChanged, this, [this] {
+        if (!m_settings) return;
+        const bool visible = m_stack->currentWidget() == m_settings;
+        m_stack->removeWidget(m_settings);
+        m_settings->deleteLater();
+        m_settings = nullptr;
+        if (visible) showSettings();
+    }, Qt::QueuedConnection);
 
     for (int i = 0; i < modes().size(); ++i)
         connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_0 + (i + 1) % 10)), this), &QShortcut::activated, this, [this, i] { setMode(i); });
@@ -355,7 +361,6 @@ Window::Window()
     for (int i = 0; i < modes().size(); ++i) if (mode == QLatin1String(modes()[i].id)) at = i;
     retranslate();
     setMode(at);
-    m_ready = true;
     if (!set->value("welcomed", false).toBool()) welcome();
     // Everything that can wait, waits until the window is on screen.
     QTimer::singleShot(300, this, [this] {
@@ -442,22 +447,6 @@ void Window::retranslate()
     m_clear->setText(T("Clear"));
     m_search->setPlaceholderText(T("Search"));
     m_search->setAccessibleName(T("Search"));
-    if (m_panel >= 0) openPanel(m_panel);
-    if (m_settings && sender() && m_ready) {
-        static bool rebuilding = false;
-        // Only a new language needs new widgets.
-        static QString lang = resolvedLanguage();
-        if (lang != resolvedLanguage() && !rebuilding) {
-            lang = resolvedLanguage();
-            rebuilding = true;
-            const bool visible = m_stack->currentWidget() == m_settings;
-            m_stack->removeWidget(m_settings);
-            m_settings->deleteLater();
-            m_settings = nullptr;
-            if (visible) showSettings();
-            rebuilding = false;
-        }
-    }
 }
 
 void Window::openPanel(int which)
@@ -551,7 +540,6 @@ void Window::closeEvent(QCloseEvent *e)
     if (!isMaximized() && !isFullScreen()) App::get().settings->setValue("size", size());
     e->accept();
 }
-void Window::changeEvent(QEvent *e) { QMainWindow::changeEvent(e); }
 
 // ---- settings ---------------------------------------------------------------------------------
 
@@ -605,7 +593,7 @@ void Window::showSettings()
         row("Theme", setting("theme", "system", themeOptions, "Theme", this));
         row("Language", languageSetting(this));
         section("Numbers");
-        row("Separators", setting("numbers", "system", {{"As in the system", "system"}, {"1,234.56", "point"}, {"1.234,56", "comma"}}, "Separators", this));
+        row("Separators", setting("numbers", "system", numberOptions, "Separators", this));
         check("Separate thousands", "grouping", true);
         row("Digits shown", setting("digits", "14", {{"6", "6"}, {"10", "10"}, {"14", "14"}, {"20", "20"}, {"30", "30"}, {"50", "50"}}, "Digits shown", this, false));
         row("Notation", setting("notation", "0", {{"Automatic", "0"}, {"Scientific", "1"}, {"Engineering", "2"}}, "Notation", this));
@@ -666,7 +654,7 @@ void Window::welcome()
     };
     row("Theme", setting("theme", "system", themeOptions, "Theme", this));
     row("Language", languageSetting(this));
-    row("Numbers", setting("numbers", "system", {{"As in the system", "system"}, {"1,234.56", "point"}, {"1.234,56", "comma"}}, "Numbers", this));
+    row("Numbers", setting("numbers", "system", numberOptions, "Numbers", this));
     auto *start = combo({T(modes()[0].name), T(modes()[1].name)}, T("Start with"));
     start->setCurrentIndex(m_mode == 1);
     connect(start, &QComboBox::currentIndexChanged, this, [this](int i) { setMode(i); if (m_welcome) m_welcome->raise(); });

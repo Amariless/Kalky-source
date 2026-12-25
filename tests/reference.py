@@ -136,7 +136,7 @@ def build():
         s, v = gen(R.randint(1, 4), ang)
         if not exact(v) and (not mp.isfinite(v)): raise Skip
         return ang, s, v
-    except (Skip, Bad, OverflowError, ZeroDivisionError): return None
+    except (Skip, Bad, OverflowError, ZeroDivisionError, ValueError): return None
 
 jobs = []
 while len(jobs) < cases:

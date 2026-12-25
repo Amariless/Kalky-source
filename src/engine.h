@@ -57,6 +57,7 @@ struct Format {
     QString group = QStringLiteral(",");
     int digits = 14;
     enum Notation { Auto, Scientific, Engineering } notation = Auto;
+    bool operator==(const Format &) const = default;
 };
 
 // `decimal` is the separator used in the text ('.' or ','). ';' separates
@@ -68,7 +69,8 @@ Value evaluate(const Node &n, Angle angle, const QString &ans = {}, int maxMs = 
 Value evaluate(const QString &text, QChar decimal, Angle angle, const QString &ans = {}, int maxMs = 5000);
 // Already canonical text: digits, + - * / ^ and parentheses, made by the app.
 Value evaluateCanon(const QString &canon, int maxMs = 5000);
-QString toCanon(const Node &n, Angle angle, const QString &ans);
+// `value` stands for Ans, and for x when there is one.
+QString toCanon(const Node &n, Angle angle, const QString &value);
 
 // Plain double arithmetic, for drawing. NaN where there is no real value.
 double quick(const Node &n, double x, Angle angle);
@@ -93,6 +95,13 @@ QString plain(const Value &v, const Format &f);
 // Turns pasted text into what the entry accepts ("$1.234,56" -> "1234,56").
 QString cleanPaste(QString text, QChar decimal);
 
-// Stops a running calculation from another thread.
+// The same expression written with another decimal separator. Where the
+// decimal is "." a "," separates arguments; afterwards that is always ";".
+QString relocalize(QString text, QChar from, QChar to);
+// "1234567" -> "1,234,567"; a sign in front stays outside.
+QString groupDigits(QString digits, const QString &separator, int step = 3);
+
+// Stops the running calculation, from another thread; allow() lets the next one run.
 void abort();
+void allow();
 } // namespace calc

@@ -19,7 +19,7 @@ static Dec unpack(const QJsonArray &a)
 }
 static QByteArray toLine(const Entry &e)
 {
-    QJsonObject o{{"e", e.expr}, {"m", e.mode}, {"r", pack(e.value.re)}, {"c", e.value.canon}};
+    QJsonObject o{{"e", e.expr}, {"a", int(e.angle)}, {"r", pack(e.value.re)}, {"c", e.value.canon}};
     if (!e.value.im.zero()) o["i"] = pack(e.value.im);
     if (!e.value.fraction.isEmpty()) o["f"] = e.value.fraction;
     return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
@@ -37,7 +37,7 @@ History::History(QObject *parent) : QObject(parent)
         if (!o.contains("e")) continue;
         Entry e;
         e.expr = o["e"].toString();
-        e.mode = o["m"].toString();
+        e.angle = Angle(std::clamp(o["a"].toInt(), 0, 2));
         e.value.re = unpack(o["r"].toArray());
         e.value.im = unpack(o["i"].toArray());
         e.value.canon = o["c"].toString();
@@ -56,6 +56,7 @@ History::History(QObject *parent) : QObject(parent)
 void History::add(const Entry &e)
 {
     items.push_back(e);
+    if (items.size() > 1200) { items = items.mid(items.size() - 1000); rewrite(); Q_EMIT changed(); return; }
     QFile f(m_path);
     if (App::get().settings->value("keepHistory", true).toBool() && f.open(QIODevice::Append)) f.write(toLine(e));
     Q_EMIT changed();
@@ -81,16 +82,7 @@ void History::rewrite()
         for (const Entry &e : std::as_const(items)) f.write(toLine(e));
     f.commit();
 }
-QString History::localExpr(const Entry &e)
-{
-    QString s = e.expr;
-    return App::get().decimal() == u',' ? s.replace(u'.', u',') : s;
-}
-static QString neutral(QString s)
-{
-    if (App::get().decimal() == u',') return s.replace(u',', u'.');
-    return s.replace(u',', u';'); // argument commas
-}
+QString History::localExpr(const Entry &e) { return relocalize(e.expr, u'.', App::get().decimal()); }
 
 // ---- calculator --------------------------------------------------------------------
 
@@ -184,8 +176,8 @@ CalcPage::CalcPage(History *h, QWidget *parent) : Page(parent), m_history(h)
     for (Key *k : std::as_const(m_fn)) k->scale = 0.9;
     m_keys->addWidget(m_fnBox, 4);
 
-    m_pad = new QWidget;
-    auto *g = new QGridLayout(m_pad);
+    auto *padBox = new QWidget;
+    auto *g = new QGridLayout(padBox);
     g->setContentsMargins(0, 0, 0, 0);
     g->setSpacing(2);
     const auto O = Key::Operator;
@@ -204,14 +196,14 @@ CalcPage::CalcPage(History *h, QWidget *parent) : Page(parent), m_history(h)
     for (int i = 0; i < pad.size(); ++i) g->addWidget(pad[i], i / 4, i % 4);
     pad[22]->scale = 0.7;
     for (int i : {7, 11, 15, 19, 23}) pad[i]->scale = 1.25;
-    m_keys->addWidget(m_pad, 6);
+    m_keys->addWidget(padBox, 6);
     box->addWidget(area, 1);
 
     m_wait = new QTimer(this);
     m_wait->setSingleShot(true);
     m_wait->setInterval(400);
     connect(m_wait, &QTimer::timeout, this, [this] { m_result->set(T("Calculating…"), {}, true, true); });
-    connect(m_entry, &QLineEdit::textChanged, this, &CalcPage::live);
+    connect(m_entry, &QLineEdit::textChanged, this, [this] { m_committed = false; live(); });
     connect(m_entry, &QLineEdit::returnPressed, this, &CalcPage::commit);
     connect(m_inv, &QAbstractButton::toggled, this, &CalcPage::relabel);
     connect(m_hyp, &QAbstractButton::toggled, this, &CalcPage::relabel);
@@ -221,12 +213,15 @@ CalcPage::CalcPage(History *h, QWidget *parent) : Page(parent), m_history(h)
             "selection-background-color:%2;selection-color:%3}").arg(l.onDisplay.name(), l.accent.name(), l.onAccent.name()));
         m_angle->setStyleSheet(QStringLiteral("QToolButton{color:%1;padding:3px 6px;font-size:13px}QToolButton:hover{color:%2;background:transparent;text-decoration:underline}"
             "QToolButton:focus{border:1px solid %1;padding:3px 6px}").arg(l.dimDisplay.name(), l.onDisplay.name()));
-        dec->setText(App::get().decimal());
-        dec->insert = App::get().decimal();
         update();
-        live();
     };
     connect(&App::get(), &App::lookChanged, this, style);
+    auto numbers = [this, dec] {
+        dec->setText(App::get().decimal());
+        dec->insert = App::get().decimal();
+        if (m_committed) show(m_last.value, false); else live();
+    };
+    connect(&App::get(), &App::formatChanged, this, numbers);
     auto angle = [this] {
         static const char *const names[] = {"Degrees", "Radians", "Gradians"};
         static const char *const shorts[] = {"deg", "rad", "grad"};
@@ -245,6 +240,7 @@ CalcPage::CalcPage(History *h, QWidget *parent) : Page(parent), m_history(h)
     });
     m_entry->setAccessibleName(T("Calculation"));
     style();
+    numbers();
     angle();
     setScientific(false);
 }
@@ -328,16 +324,19 @@ bool CalcPage::insertText(const QString &t)
     return true;
 }
 
-// The number when it is exact and short; otherwise the calculation, so no digit is lost.
+// The number when it is exact and short; otherwise the calculation, so no digit
+// is lost. If that means something else now (degrees, radians), its digits.
 static QString reuse(const Entry &e)
 {
+    static const QRegularExpression turns(QStringLiteral("sin|cos|tan"), QRegularExpression::CaseInsensitiveOption);
     const bool shortExact = !e.value.re.more && !e.value.im.more && e.value.im.zero() && e.value.re.digits.size() <= 20;
-    if (!shortExact && e.expr.size() < 200) return u'(' + e.expr + u')';
+    const bool same = e.angle == App::get().angle || !e.expr.contains(turns);
+    if (!shortExact && same && e.expr.size() < 200) return u'(' + e.expr + u')';
     const QString t = plain(e.value, Format{u'.', {}, 50, Format::Auto}).replace(u'-', u'−');
     return t.startsWith(u'−') || t.contains(u'i') ? u'(' + t + u')' : t;
 }
 
-void CalcPage::useEntry(const Entry &e) { insertText(History::localExpr({reuse(e), {}, {}})); }
+void CalcPage::useEntry(const Entry &e) { insertText(relocalize(reuse(e), u'.', App::get().decimal())); }
 
 bool CalcPage::eventFilter(QObject *o, QEvent *ev)
 {
@@ -380,33 +379,28 @@ bool CalcPage::eventFilter(QObject *o, QEvent *ev)
 
 void CalcPage::show(const Value &v, bool dim)
 {
-    const Format &f = App::get().format;
-    if (!v.ok()) { m_result->set(errorText(v.err, v.what), {}, false, true); m_result->setNote({}); return; }
-    m_result->set(format(v, f), plain(v, f), dim);
+    m_result->setValue(v, App::get().format, dim);
     QString fraction = v.fraction;
     m_result->setNote(fraction.isEmpty() ? QString() : QStringLiteral("= ") + fraction.replace(u'-', u'−'));
 }
 
 void CalcPage::live()
 {
-    if (m_committed || m_busy) return;
-    const int serial = ++m_serial;
+    if (m_committed) return;
+    m_busy = false; // the text changed while Enter was calculating
+    m_wait->stop();
     const QString text = m_entry->text();
-    if (text.trimmed().isEmpty()) { m_result->set(QStringLiteral("0"), {}, true); m_result->setNote({}); return; }
+    if (text.trimmed().isEmpty()) {
+        App::get().cancel(this);
+        m_result->set(QStringLiteral("0"), {}, true);
+        m_result->setNote({});
+        return;
+    }
     const QChar dec = App::get().decimal();
     const Angle a = App::get().angle;
-    const QString ans = m_ans;
-    // Typing fast must not queue old text: whoever is late is skipped.
-    static std::atomic<int> newest{0};
-    newest = serial;
-    App::get().run(this, [=] {
-        Value v;
-        v.err = Err::Empty;
-        return newest != serial ? v : evaluate(text, dec, a, ans, 700);
-    }, [=](Value v) {
-        if (serial != m_serial || m_committed) return;
-        if (v.ok()) show(v, true);
-        else if (v.err == Err::DivZero || v.err == Err::Domain || v.err == Err::TooBig) show(v, true);
+    const QString ans = m_last.value.canon;
+    App::get().run(this, [=] { return evaluate(text, dec, a, ans, 700); }, [=, this](Value v) {
+        if (v.ok() || v.err == Err::DivZero || v.err == Err::Domain || v.err == Err::TooBig) show(v, true);
         else { m_result->set({}, {}, true); m_result->setNote({}); } // still being written
     });
 }
@@ -415,32 +409,26 @@ void CalcPage::commit()
 {
     const QString text = m_entry->text().trimmed();
     if (text.isEmpty() || m_busy) return;
-    const bool again = m_committed;
-    if (again && !text.contains(u"ans", Qt::CaseInsensitive)) return;
+    if (m_committed && !text.contains(u"ans", Qt::CaseInsensitive)) return;
     m_busy = true;
-    ++m_serial;
     m_wait->start();
     const QChar dec = App::get().decimal();
     const Angle a = App::get().angle;
-    const QString ans = m_ans;
-    App::get().run(this, [=] { return evaluate(text, dec, a, ans, 8000); }, [=](Value v) {
+    const QString ans = m_last.value.canon;
+    App::get().run(this, [=] { return evaluate(text, dec, a, ans, 8000); }, [=, this](Value v) {
         m_busy = false;
         m_wait->stop();
-        if (m_entry->text().trimmed() != text) { live(); return; } // changed while waiting
         show(v, false);
         if (!v.ok()) {
             if (v.err <= Err::Args) m_entry->setCursorPosition(v.pos);
             return;
         }
         m_result->rise();
-        m_ans = v.canon;
         m_committed = true;
         m_back = -1;
         // "Ans" means nothing later on: write what it was.
-        QString expr = neutral(text);
-        if (expr.contains(u"ans", Qt::CaseInsensitive) && !m_history->items.isEmpty()) {
-            expr.replace(QRegularExpression(QStringLiteral("ans"), QRegularExpression::CaseInsensitiveOption), reuse(m_history->items.last()));
-        }
-        m_history->add({expr, v, m_sci ? "sci" : "basic"});
+        static const QRegularExpression word(QStringLiteral("ans"), QRegularExpression::CaseInsensitiveOption);
+        m_last = {relocalize(text, dec, u'.').replace(word, reuse(m_last)), v, a};
+        m_history->add(m_last);
     });
 }

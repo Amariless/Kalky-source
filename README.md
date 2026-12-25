@@ -61,6 +61,7 @@ The release packages use a pinned libqalculate, built into the program so that e
 |---|---|
 | `tests/reference.py` | Expressions, against mpmath |
 | `tests/tools.py` | Statistics, matrices, systems, units and integers, against Python and GNU Units |
+| `tests/equations.py` | Equations, against known roots and mpmath |
 | `build/ui` | The real window, driven by keyboard and mouse |
 | `tests/texts.py` | Every text is translated |
 | `tests/startup.py` | Start time, memory and idle CPU |

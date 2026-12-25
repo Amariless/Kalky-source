@@ -16,7 +16,6 @@ public:
 protected:
     void resizeEvent(QResizeEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
-    void changeEvent(QEvent *e) override;
 private:
     void buildMenu();
     void retranslate();
@@ -37,5 +36,4 @@ private:
     QListWidget *m_list;
     QToolButton *m_clear;
     int m_mode = 0, m_panel = -1;
-    bool m_ready = false;
 };

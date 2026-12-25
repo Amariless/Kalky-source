@@ -110,12 +110,14 @@ int main(int argc, char **argv)
         QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); CHECK("equation", r.join(u';'), "x = 2;x = 3"); shot(label(6));
         top()->findChild<QComboBox *>()->setCurrentIndex(2); QTest::qWait(100); auto c = top()->findChildren<NumEdit *>();
         const char *v[] = {"2", "1", "-1", "8", "-3", "-1", "2", "-11", "-2", "1", "2", "-3"}; int i = 0;
-        for (auto *x : c) if (x->isVisible() && i < 12) x->setText(v[i++]); QTest::qWait(300);
+        for (auto *x : c) if (x->isVisible() && i < 12) x->setText(v[i++]);
+        QTest::qWait(300);
         r.clear();
         for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); CHECK("system", r.join(u';'), "x = 2;y = 3;z = −1"); shot("system"); }
     w.setMode(7); { int i = 1; for (auto *x : top()->findChildren<NumEdit *>()) x->setText(QString::number(i++)); QTest::qWait(300); shot(label(7)); }
     w.setMode(8); QTest::qWait(300); shot(label(8));
-    { QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) if (x->isVisible()) r << x->accessibleName().section(u' ', -1); CHECK("tip", r.join(u';'), "27,50;55,00;5,00");
+    { QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) if (x->isVisible()) r << x->accessibleName().section(u' ', -1);
+      CHECK("tip", r.join(u';'), "27,50;55,00;5,00");
       top()->findChild<QComboBox *>()->setCurrentIndex(4); QTest::qWait(300); r.clear(); for (auto *x : top()->findChildren<ResultRow *>()) if (x->isVisible()) r << x->accessibleName().section(u' ', -1);
       CHECK("loan", r.join(u';'), "193,33;11.599,68;1.599,68"); shot("loan"); }
     w.setMode(9); { auto d = top()->findChildren<QDateEdit *>(); d[0]->setDate({2024, 1, 31}); d[1]->setDate({2024, 3, 1}); QTest::qWait(200); shot(label(9)); }
@@ -131,6 +133,45 @@ int main(int argc, char **argv)
     // Every text must fit: nothing wider than the smallest window.
     w.resize(330, 430); QTest::qWait(100);
     for (int m = 0; m < modes().size(); ++m) { w.setMode(m); QTest::qWait(60); if (w.width() > 335) { ++failures; printf("mode %d needs %d px\n", m, w.width()); } shot("small-" + label(m)); }
+    w.resize(390, 610);
+    // A result keeps its value when degrees become radians.
+    auto *history = w.findChild<History *>();
+    auto useFirst = [&] { w.openPanel(0); auto *l = w.findChild<QListWidget *>(); QTest::qWait(50); QTest::mouseClick(l->viewport(), Qt::LeftButton, {}, l->visualItemRect(l->item(0)).center()); w.openPanel(-1); QTest::qWait(150); };
+    w.setMode(1);
+    App::get().setAngle(calc::Angle::Deg); clear(); keys("sin(20)"); enter();
+    CHECK("sine in degrees", result->copyText(), "0,34202014332567");
+    App::get().setAngle(calc::Angle::Rad); clear(); useFirst();
+    CHECK("reused in radians", result->copyText(), "0,34202014332567");
+    App::get().setAngle(calc::Angle::Deg); clear();
+    // Ans is what was calculated, whatever happens to the history.
+    keys("3+4"); enter(); history->remove(int(history->items.size()) - 1);
+    keys("+1"); enter();
+    CHECK("Ans", result->copyText(), "8");
+    CHECK("Ans in the history", history->items.last().expr, "7+1");
+    // Other separators: the same numbers and arguments.
+    keys("max(1.5;2)"); s.setValue("numbers", "point"); App::get().reload(); QTest::qWait(150);
+    CHECK("now with a point", entry->text(), "max(1.5;2)");
+    clear(); keys("max(1.5,1.2)"); s.setValue("numbers", "comma"); App::get().reload(); QTest::qWait(150);
+    CHECK("now with a comma", entry->text(), "max(1,5;1,2)");
+    CHECK("same value", result->copyText(), "1,5");
+    enter(); s.setValue("numbers", "point"); App::get().reload();
+    CHECK("a finished result too", result->copyText(), "1.5");
+    s.setValue("numbers", "comma"); App::get().reload();
+    // Something slow lets go at once.
+    clear(); keys("99999!/99998!+88888!/88887!+77777!/77776!"); QTest::keyClick(entry, Qt::Key_Return); QTest::qWait(30); clear();
+    keys("2+2");
+    { QElapsedTimer t; t.start(); while (result->copyText() != u"4" && t.elapsed() < 9000) QTest::qWait(10); CHECK("not kept waiting", t.elapsed() < 1500 ? "yes" : QString::number(t.elapsed()), "yes"); }
+    w.setMode(2); top()->findChild<QPlainTextEdit *>()->setPlainText("sin(30) 1,5"); QTest::qWait(300);
+    CHECK("statistics in degrees", top()->findChildren<ResultRow *>()[1]->accessibleName().section(u' ', -1), "2");
+    w.setMode(6); top()->findChild<QComboBox *>()->setCurrentIndex(0);
+    auto solve = [&](const char *t) { top()->findChild<NumEdit *>()->setText(QString::fromUtf8(t)); QTest::qWait(900); QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); return r.join(u';'); };
+    CHECK("a sine without x", solve("sin(30)*x=100"), "x = 200");
+    CHECK("no Ans in equations", solve("x=Ans+1"), "");
+    // The settings page is made again in the new language.
+    w.showSettings();
+    s.setValue("language", lang == u"fr" ? "it" : "fr"); App::get().reload(); QTest::qWait(150);
+    { bool found = false; for (auto *l : w.findChildren<QLabel *>()) found = found || l->text() == (lang == u"fr" ? u"Impostazioni" : u"Réglages"); CHECK("settings in the new language", found ? "yes" : "no", "yes"); }
+    s.setValue("language", lang); App::get().reload(); QTest::qWait(150);
     { Window again; again.show(); QTest::qWait(100);
       CHECK("history survives", QString::number(w.findChild<History *>()->items.size()), QString::number(again.findChild<History *>()->items.size())); }
     printf("%d failures\n", failures);

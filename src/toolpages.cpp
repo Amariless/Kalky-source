@@ -14,7 +14,19 @@ const QVector<Mode> &modes()
 
 namespace {
 
-using Fill = std::function<void()>;
+void say(QLabel *l, const QString &t) { l->setText(t); l->setVisible(!t.isEmpty()); }
+void shrink(QLayout *l, int count = 0) // deletes what is left over
+{
+    while (l->count() > count) { auto *i = l->takeAt(l->count() - 1); delete i->widget(); delete i; }
+}
+bool blank(const QStringList &t) { return std::all_of(t.begin(), t.end(), [](const QString &s) { return s.trimmed().isEmpty(); }); }
+bool insertInLast(const QWidget *page, const QString &t) // where the cursor was
+{
+    if (!NumEdit::last || !page->isAncestorOf(NumEdit::last)) return false;
+    NumEdit::last->type(t);
+    NumEdit::last->setFocus();
+    return true;
+}
 
 // Inputs above, results below, scrolls when it does not fit.
 class FormPage : public Page
@@ -40,20 +52,13 @@ public:
         m_timer.setInterval(60);
         connect(&m_timer, &QTimer::timeout, this, [this] { compute(); });
         connect(&App::get(), &App::formatChanged, this, [this] { later(); });
+        connect(&App::get(), &App::angleChanged, this, [this] { later(); });
     }
     void activate() override { if (first) { first->setFocus(); if (auto *e = qobject_cast<QLineEdit *>(first)) e->selectAll(); } }
-    bool insertText(const QString &t) override
-    {
-        if (!NumEdit::last || !isAncestorOf(NumEdit::last)) return false;
-        NumEdit::last->type(t);
-        NumEdit::last->setFocus();
-        return true;
-    }
+    bool insertText(const QString &t) override { return insertInLast(this, t); }
 protected:
     virtual void compute() = 0;
     void later() { m_timer.start(); }
-    int next() { return ++m_serial; }
-    bool stale(int s) const { return s != m_serial; }
     // Fixed texts follow the language.
     void text(const char *t, std::function<void(QString)> set)
     {
@@ -70,14 +75,9 @@ protected:
     NumEdit *field(const QString &value = {})
     {
         auto *e = new NumEdit;
-        QString v = value;
-        e->setText(v.replace(u'.', App::get().decimal()));
+        e->setText(relocalize(value, u'.', App::get().decimal()));
         e->setAlignment(Qt::AlignRight);
         connect(e, &QLineEdit::textChanged, this, [this] { later(); });
-        connect(&App::get(), &App::formatChanged, e, [e, was = App::get().decimal()]() mutable {
-            const QChar now = App::get().decimal();
-            if (now != was) { QString t = e->text(); e->setText(t.replace(was, now)); was = now; }
-        });
         if (!first) first = e;
         return e;
     }
@@ -118,7 +118,6 @@ protected:
     QWidget *first = nullptr;
 private:
     QTimer m_timer;
-    int m_serial = 0;
 };
 
 QString numberError(const QString &t, Err e) { return t.simplified().left(20) + QStringLiteral(": ") + errorText(e == Err::None ? Err::Domain : e, t.simplified().left(20)); }
@@ -139,6 +138,11 @@ public:
         text("Type or paste numbers, separated by spaces or lines", [this](const QString &s) { m_data->setPlaceholderText(s); m_data->setAccessibleName(s); });
         first = m_data;
         connect(m_data, &QPlainTextEdit::textChanged, this, [this] { later(); });
+        connect(&App::get(), &App::formatChanged, this, [this, was = App::get().decimal()]() mutable {
+            const QChar now = App::get().decimal();
+            if (now != was) m_data->setPlainText(relocalize(m_data->toPlainText(), was, now));
+            was = now;
+        });
         box->addWidget(m_data);
         m_message = new QLabel;
         m_message->setWordWrap(true);
@@ -147,7 +151,6 @@ public:
         m_rows->setSpacing(0);
         box->addLayout(m_rows);
         box->addStretch(1);
-        connect(&App::get(), &App::languageChanged, this, [this] { later(); });
         later();
     }
     bool insertText(const QString &t) override { m_data->insertPlainText(t); m_data->setFocus(); return true; }
@@ -155,10 +158,10 @@ protected:
     struct Out { QString error; QVector<QPair<QByteArray, Value>> rows; };
     void compute() override
     {
-        const int serial = next();
         const QString all = m_data->toPlainText().left(400000);
         const bool pairs = m_kind->currentIndex() == 1;
         const QChar dec = App::get().decimal();
+        const Angle angle = App::get().angle;
         App::get().run(this, [=] {
             Out o;
             // ';' and tabs always separate; ',' does too unless it is the decimal sign.
@@ -185,7 +188,7 @@ protected:
                         here.push_back(neg ? Q(-q) : q);
                         continue;
                     }
-                    const Number1 n = readNumber(c, dec);
+                    const Number1 n = readNumber(c, dec, angle);
                     if (!n.q) { o.error = numberError(c, n.err); return o; }
                     here.push_back(*n.q);
                 }
@@ -205,10 +208,8 @@ protected:
             o.rows.push_back({"Mean of y", sy[2].value});
             return o;
         }, [=](Out o) {
-            if (stale(serial)) return;
-            m_message->setText(o.error);
-            m_message->setVisible(!o.error.isEmpty());
-            while (m_rows->count() > o.rows.size()) { auto *i = m_rows->takeAt(m_rows->count() - 1); delete i->widget(); delete i; }
+            say(m_message, o.error);
+            shrink(m_rows, int(o.rows.size()));
             while (m_rows->count() < o.rows.size()) m_rows->addWidget(new ResultRow({}));
             for (int i = 0; i < o.rows.size(); ++i) {
                 auto *r = static_cast<ResultRow *>(m_rows->itemAt(i)->widget());
@@ -345,7 +346,6 @@ public:
             // The same number in the new size, as a cast would give.
             const quint64 v = m_value;
             const bool had = m_ok;
-            m_lastWidth = width_();
             s->setValue("bits", m_width->currentIndex());
             s->setValue("unsigned", m_signed->currentIndex());
             if (had) m_entry->setText(bitsText(v, m_base, width_(), sign()));
@@ -409,10 +409,7 @@ private:
         static const int bases[] = {16, 10, 8, 2};
         for (int i = 0; i < 4; ++i) {
             const QString plain = m_ok ? bitsText(m_value, bases[i], width_(), sign()) : QString();
-            QString t = plain;
-            const int step = bases[i] == 10 ? 3 : bases[i] == 8 ? 3 : 4;
-            const int stop = t.startsWith(u'-') ? 1 : 0;
-            for (int j = int(t.size()) - step; j > stop; j -= step) t.insert(j, bases[i] == 10 ? App::get().format.group : QStringLiteral(" "));
+            const QString t = bases[i] == 10 ? groupDigits(plain, App::get().format.group) : groupDigits(plain, QStringLiteral(" "), bases[i] == 8 ? 3 : 4);
             m_rows[i]->set(t, plain);
         }
         m_bits->set(m_ok ? m_value : 0, width_());
@@ -423,7 +420,7 @@ private:
     BitGrid *m_bits;
     QComboBox *m_width, *m_signed;
     QVector<Key *> m_digits;
-    int m_base = 10, m_lastWidth = 64;
+    int m_base = 10;
     quint64 m_value = 0;
     bool m_ok = false;
     Err m_err = Err::Empty;
@@ -562,17 +559,14 @@ protected:
         m_a->setCurrentIndex(std::max(0, m_a->findData(saved[0])));
         m_b->setCurrentIndex(std::max(0, m_b->findData(saved[1])));
         m_filling = false;
-        while (m_all->count()) { auto *i = m_all->takeAt(0); delete i->widget(); delete i; }
+        shrink(m_all);
         if (cat() != u"Currency")
             for (int i = 0; i < m_a->count(); ++i) m_all->addWidget(new ResultRow(m_a->itemText(i)));
         later();
     }
     void refresh()
     {
-        if (m_loading || m_rates.when.secsTo(QDateTime::currentDateTime()) < 24 * 3600 + 600) {
-            if (m_rates.when.isValid()) return;
-        }
-        if (m_loading) return;
+        if (m_loading || (m_rates.when.isValid() && m_rates.when.secsTo(QDateTime::currentDateTime()) < 24 * 3600 + 600)) return;
         m_loading = true;
         m_failed = false;
         if (!m_net) m_net = new QNetworkAccessManager(this);
@@ -597,7 +591,6 @@ protected:
     }
     void compute() override
     {
-        const int serial = next();
         const bool money = cat() == u"Currency";
         m_note->setVisible(money || cat() == u"Data");
         if (cat() == u"Data") m_note->setText(T("1 kB is 1000 bytes; 1 KiB is 1024 bytes."));
@@ -610,7 +603,9 @@ protected:
         }
         const QString text = m_from->text(), from = m_a->currentData().toString(), to = m_b->currentData().toString();
         const QChar dec = App::get().decimal();
+        const Angle angle = App::get().angle;
         if (text.trimmed().isEmpty() || from.isEmpty() || to.isEmpty()) {
+            App::get().cancel(this);
             m_to->set({}, {}, true);
             for (int i = 0; i < m_all->count(); ++i) static_cast<ResultRow *>(m_all->itemAt(i)->widget())->set({});
             return;
@@ -618,14 +613,12 @@ protected:
         if (money) {
             const QString fa = m_rates.perDollar.value(from), fb = m_rates.perDollar.value(to);
             App::get().run(this, [=] {
-                Value v = evaluate(text, dec, Angle::Rad);
+                Value v = evaluate(text, dec, angle);
                 return v.ok() ? evaluateCanon(QStringLiteral("(%1*(%2)/(%3))").arg(v.canon, fb, fa)) : v;
             }, [=](Value v) {
-                if (stale(serial)) return;
                 Format f = App::get().format; // rates have about six certain digits
                 if (from != to) f.digits = std::min(f.digits, 7);
-                if (v.ok()) m_to->set(format(v, f), plain(v, f), false);
-                else m_to->set(errorText(v.err, v.what), {}, false, true);
+                m_to->setValue(v, f);
             });
             return;
         }
@@ -634,15 +627,12 @@ protected:
         const int a = m_a->currentIndex(), b = m_b->currentIndex();
         App::get().run(this, [=] {
             QVector<Value> out;
-            const Value v = evaluate(text, dec, Angle::Rad);
+            const Value v = evaluate(text, dec, angle);
             for (const Unit &u : list) out.push_back(v.ok() ? convert(v.canon, list[a], u) : v);
             return out;
         }, [=](QVector<Value> out) {
-            if (stale(serial) || out.size() != m_all->count() || b < 0 || b >= out.size()) return;
-            const Format &f = App::get().format;
-            const Value &v = out[b];
-            if (v.ok()) m_to->set(format(v, f), plain(v, f), false);
-            else m_to->set(errorText(v.err, v.what), {}, false, true);
+            if (out.size() != m_all->count() || b < 0 || b >= out.size()) return;
+            m_to->setValue(out[b], App::get().format);
             for (int i = 0; i < out.size(); ++i) {
                 auto *r = static_cast<ResultRow *>(m_all->itemAt(i)->widget());
                 if (out[i].ok()) r->setValue(out[i]); else r->set({});
@@ -663,11 +653,10 @@ private:
 
 // ---- graphs ------------------------------------------------------------------------------------
 
-QColor curve(int i)
+QColor curve(int i, const QColor &background)
 {
-    const bool dark = look().display.lightness() < 128;
     static const QColor light[] = {0x1F6F5C, 0xB23A48, 0x3056A8, 0x8A5A00}, night[] = {0x6CC3AB, 0xFF9A9A, 0x8FB4FF, 0xF0C060};
-    return dark ? night[i] : light[i];
+    return background.lightness() < 128 ? night[i] : light[i];
 }
 
 class Plot : public QWidget
@@ -682,7 +671,8 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setCursor(Qt::CrossCursor);
     }
-    void home() { m_center = {}; m_scale = 0; update(); }
+    void home() { m_center = {}; m_scale = 0; redraw(); }
+    void redraw() { m_picture = {}; update(); } // the curves, not just what follows the pointer
     void zoom(double k, QPointF at)
     {
         const QPointF w = toWorld(at);
@@ -691,7 +681,7 @@ public:
         m_scale = s;
         const QPointF now = toWorld(at);
         m_center += w - now;
-        update();
+        redraw();
     }
 protected:
     double scale() const { return m_scale > 0 ? m_scale : 20.0 / std::max(1, std::min(width(), height())); } // units per pixel
@@ -702,9 +692,8 @@ protected:
         QString s = QString::number(v, 'g', 7);
         return s.replace(u'.', App::get().decimal()).replace(u'-', u'−');
     }
-    void paintEvent(QPaintEvent *) override
+    void drawCurves(QPainter &p)
     {
-        QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const Look &l = look();
         QPainterPath clip;
@@ -757,10 +746,29 @@ protected:
                 last = y;
                 lastX = x;
             }
-            p.setPen(QPen(curve(k), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setPen(QPen(curve(k, l.display), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
             p.drawPath(path);
         }
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        const qreal ratio = devicePixelRatioF();
+        if (const QSize size = (QSizeF(this->size()) * ratio).toSize(); m_picture.size() != size) {
+            m_picture = QPixmap(size);
+            m_picture.setDevicePixelRatio(ratio);
+            m_picture.fill(Qt::transparent);
+            QPainter q(&m_picture);
+            q.setFont(font());
+            drawCurves(q);
+        }
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.drawPixmap(0, 0, m_picture);
+        const Look &l = look();
+        QColor faint = l.onDisplay;
+        faint.setAlpha(34);
+        QFont small = font();
         if (m_mouse.x() >= 0 && !m_drag) {
             const double x = toWorld(m_mouse).x();
             int row = 0;
@@ -773,9 +781,9 @@ protected:
                 const double y = quick(*f[k], x, Angle::Rad);
                 if (!std::isfinite(y)) continue;
                 lines << QStringLiteral("y = ") + num(y);
-                colors << curve(k);
+                colors << curve(k, l.display);
                 p.setPen(QPen(l.display, 2));
-                p.setBrush(curve(k));
+                p.setBrush(curve(k, l.display));
                 p.drawEllipse(toPixel({x, y}), 5, 5);
             }
             int w = 0;
@@ -795,7 +803,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *) override { m_drag = false; update(); }
     void mouseMoveEvent(QMouseEvent *e) override
     {
-        if (m_drag) { const QPointF d = e->position() - m_from; m_center += QPointF(-d.x(), d.y()) * scale(); m_from = e->position(); }
+        if (m_drag) { const QPointF d = e->position() - m_from; m_center += QPointF(-d.x(), d.y()) * scale(); m_from = e->position(); redraw(); }
         m_mouse = e->position();
         update();
     }
@@ -814,11 +822,12 @@ protected:
         case Qt::Key_Home: case Qt::Key_0: home(); break;
         default: QWidget::keyPressEvent(e); return;
         }
-        update();
+        redraw();
     }
 private:
     QPointF m_center, m_mouse{-1, -1}, m_from;
     double m_scale = 0;
+    QPixmap m_picture;
     bool m_drag = false;
 };
 
@@ -837,13 +846,16 @@ public:
             h->setContentsMargins(0, 0, 0, 0);
             m_names[i] = new QLabel(QStringLiteral("y ="));
             m_edits[i] = new NumEdit;
-            m_edits[i]->setText(localized(saved.value(i)));
+            m_edits[i]->setText(relocalize(saved.value(i), u'.', App::get().decimal()));
             h->addWidget(m_names[i]);
             h->addWidget(m_edits[i], 1);
             box->addWidget(m_rows[i]);
             m_rows[i]->setVisible(i == 0 || !saved.value(i).isEmpty());
-            connect(m_edits[i], &QLineEdit::textChanged, this, [this] { parseAll(); });
+            connect(m_edits[i], &QLineEdit::textChanged, this, [this] { parseAll(); m_save.start(); });
         }
+        m_save.setSingleShot(true);
+        m_save.setInterval(1000);
+        connect(&m_save, &QTimer::timeout, this, [this] { save(); });
         m_message = new QLabel;
         m_message->setWordWrap(true);
         m_plot = new Plot;
@@ -871,26 +883,29 @@ public:
             bar->addWidget(b);
         }
         box->addLayout(bar);
-        connect(&App::get(), &App::lookChanged, this, [this] { parseAll(); });
+        auto colours = [this] {
+            for (int i = 0; i < 4; ++i) m_names[i]->setStyleSheet(QStringLiteral("font-weight:600;color:") + curve(i, look().window).name());
+            m_plot->redraw();
+        };
+        colours();
+        connect(&App::get(), &App::lookChanged, this, colours);
         connect(&App::get(), &App::languageChanged, this, [this] { retext(); });
-        connect(&App::get(), &App::formatChanged, this, [this, was = App::get().decimal()]() mutable {
-            const QChar now = App::get().decimal();
-            if (now != was) for (NumEdit *e : m_edits) { QString t = e->text(); e->setText(t.replace(was, now)); }
-            was = now;
-        });
+        connect(&App::get(), &App::formatChanged, this, [this] { parseAll(); });
         retext();
         parseAll();
     }
     void activate() override { m_edits[0]->setFocus(); }
-    bool insertText(const QString &t) override
-    {
-        if (!NumEdit::last || !isAncestorOf(NumEdit::last)) return false;
-        NumEdit::last->type(t);
-        NumEdit::last->setFocus();
-        return true;
-    }
+    bool insertText(const QString &t) override { return insertInLast(this, t); }
+protected:
+    void hideEvent(QHideEvent *) override { if (m_save.isActive()) save(); }
 private:
-    static QString localized(QString t) { return t.replace(u'.', App::get().decimal()); }
+    void save()
+    {
+        m_save.stop();
+        QStringList l;
+        for (NumEdit *e : m_edits) l << relocalize(e->text(), App::get().decimal(), u'.');
+        App::get().settings->setValue("graphs", l);
+    }
     void retext()
     {
         m_add->setText(T("Add a function"));
@@ -901,26 +916,15 @@ private:
     }
     void parseAll()
     {
-        QStringList save;
         QString problem;
         for (int i = 0; i < 4; ++i) {
             const QString t = m_edits[i]->text();
-            QString n = t;
-            save << n.replace(App::get().decimal(), u'.');
             Parsed p = parse(t, App::get().decimal(), true);
             if (!p && p.err != Err::Empty && problem.isEmpty()) problem = errorText(p.err, p.what);
             m_plot->f[i] = std::shared_ptr<Node>(std::move(p.root));
-            m_names[i]->setStyleSheet(QStringLiteral("font-weight:600;color:") + curveOnWindow(i).name());
         }
-        m_message->setText(problem);
-        m_message->setVisible(!problem.isEmpty());
-        App::get().settings->setValue("graphs", save);
-        m_plot->update();
-    }
-    static QColor curveOnWindow(int i)
-    {
-        static const QColor light[] = {0x1F6F5C, 0xB23A48, 0x3056A8, 0x8A5A00}, night[] = {0x6CC3AB, 0xFF9A9A, 0x8FB4FF, 0xF0C060};
-        return look().window.lightness() < 128 ? night[i] : light[i];
+        say(m_message, problem);
+        m_plot->redraw();
     }
     QWidget *m_rows[4];
     QLabel *m_names[4];
@@ -928,6 +932,7 @@ private:
     QLabel *m_message;
     Plot *m_plot;
     QPushButton *m_add;
+    QTimer m_save;
 };
 
 // ---- grids of cells: matrices and linear systems ---------------------------------------------------
@@ -980,12 +985,12 @@ public:
     void focusFirst() { if (!m_cells.isEmpty()) m_cells[0]->setFocus(); }
     void fill(const QStringList &t) { for (int i = 0; i < m_cells.size() && i < t.size(); ++i) m_cells[i]->setText(t[i]); }
     // On the calculating thread; an empty cell is zero.
-    static std::optional<Matrix> read(const QStringList &t, int r, int c, QChar dec, QString *error)
+    static std::optional<Matrix> read(const QStringList &t, int r, int c, QChar dec, Angle angle, QString *error)
     {
         Matrix m(r, c);
         for (int i = 0; i < t.size(); ++i) {
             if (t[i].trimmed().isEmpty()) continue;
-            const Number1 n = readNumber(t[i], dec, App::get().angle);
+            const Number1 n = readNumber(t[i], dec, angle);
             if (!n.q) { *error = numberError(t[i], n.err); return {}; }
             m.v[i] = *n.q;
         }
@@ -998,11 +1003,15 @@ private:
     int m_r = 0, m_c = 0;
 };
 
-QString shown(const Q &q) // a fraction when it is short, as in textbooks
+struct Shown { QString text, copy; };
+Shown shown(const Q &q) // a fraction when it is short, as in textbooks
 {
-    if (q.get_den() != 1 && q.get_den() < 1000 && q.get_num() < 100000 && q.get_num() > -100000)
-        return QString::fromStdString(q.get_str()).replace(u'-', u'−');
-    return format(fromQ(q), App::get().format);
+    if (q.get_den() != 1 && q.get_den() < 1000 && abs(q.get_num()) < 100000) {
+        const QString t = QString::fromStdString(q.get_str());
+        return {QString(t).replace(u'-', u'−'), t};
+    }
+    const Value v = fromQ(q);
+    return {format(v, App::get().format), plain(v, App::get().format)};
 }
 
 class EquationsPage : public FormPage
@@ -1033,53 +1042,50 @@ public:
             m_cells->setVisible(i);
             if (i) { m_cells->resizeTo(i + 1, i + 2, true); m_cells->focusFirst(); } else m_edit->setFocus();
         });
-        connect(&App::get(), &App::angleChanged, this, [this] { later(); });
-        connect(&App::get(), &App::languageChanged, this, [this] { later(); });
         connect(m_edit, &QLineEdit::returnPressed, this, [this] { m_asked = true; compute(); });
     }
 protected:
-    void show(const QVector<QPair<QString, QPair<QString, QString>>> &rows, const QString &message)
+    struct Row { QString name; Shown value; };
+    void show(const QVector<Row> &rows, const QString &message)
     {
-        m_message->setText(message);
-        m_message->setVisible(!message.isEmpty());
-        while (m_rows->count()) { auto *i = m_rows->takeAt(0); delete i->widget(); delete i; }
+        say(m_message, message);
+        shrink(m_rows);
         for (const auto &r : rows) {
-            auto *w = new ResultRow(r.first);
+            auto *w = new ResultRow(r.name);
             w->strong = rows.size() <= 6;
-            w->set(r.second.first, r.second.second);
+            w->set(r.value.text, r.value.copy);
             m_rows->addWidget(w);
         }
     }
     void compute() override
     {
-        const int serial = next(), kind = m_kind->currentIndex();
+        const int kind = m_kind->currentIndex();
         const QChar dec = App::get().decimal();
+        const Angle a = App::get().angle;
         const bool asked = std::exchange(m_asked, false);
+        App::get().cancel(this);
         if (kind) {
             const QStringList t = m_cells->texts();
             const int r = m_cells->rows(), c = m_cells->cols();
-            if (std::all_of(t.begin(), t.end(), [](const QString &s) { return s.trimmed().isEmpty(); })) { show({}, T("Write the number that goes with each unknown.")); return; }
-            struct Out { QString error; Linear l; QStringList text; };
+            if (blank(t)) { show({}, T("Write the number that goes with each unknown.")); return; }
+            struct Out { QString error; Linear l; QVector<Shown> x; };
             App::get().run(this, [=] {
                 Out o;
-                if (const auto m = Cells::read(t, r, c, dec, &o.error)) { o.l = solveLinear(*m); for (const Q &q : o.l.x) o.text << shown(q); }
+                if (const auto m = Cells::read(t, r, c, dec, a, &o.error)) { o.l = solveLinear(*m); for (const Q &q : o.l.x) o.x << shown(q); }
                 return o;
             }, [=](Out o) {
-                if (stale(serial)) return;
                 if (!o.error.isEmpty()) { show({}, o.error); return; }
                 if (o.l.kind == Linear::None) { show({}, T("There is no solution.")); return; }
                 if (o.l.kind == Linear::Many) { show({}, T("There are infinitely many solutions.")); return; }
-                QVector<QPair<QString, QPair<QString, QString>>> rows;
-                for (int i = 0; i < o.text.size(); ++i) rows.push_back({QString(QStringLiteral("xyzuvw")[i]) + QStringLiteral(" ="), {o.text[i], o.text[i]}});
+                QVector<Row> rows;
+                for (int i = 0; i < o.x.size(); ++i) rows.push_back({QString(QStringLiteral("xyzuvw")[i]) + QStringLiteral(" ="), o.x[i]});
                 show(rows, {});
             });
             return;
         }
         const QString text = m_edit->text();
-        const Angle a = App::get().angle;
         if (text.trimmed().isEmpty()) { show({}, {}); return; }
         App::get().run(this, [=] { return solve(text, dec, a); }, [=](Solutions s) {
-            if (stale(serial)) return;
             if (s.err != Err::None) {
                 // Half-written equations are not mistakes until Enter is pressed.
                 const bool writing = s.err <= Err::Args && !asked;
@@ -1088,7 +1094,7 @@ protected:
             }
             if (s.always) { show({}, T("It is true for any x.")); return; }
             if (s.values.isEmpty()) { show({}, T("There is no real solution.")); return; }
-            QVector<QPair<QString, QPair<QString, QString>>> rows;
+            QVector<Row> rows;
             const Format &f = App::get().format;
             for (const Value &v : std::as_const(s.values)) {
                 QString t = format(v, f);
@@ -1156,42 +1162,38 @@ public:
         box->addWidget(m_copy, 0, Qt::AlignRight);
         box->addStretch(1);
         connect(m_op, &QComboBox::currentIndexChanged, this, [this](int i) { m_box[1]->setVisible(i < 3); });
-        connect(&App::get(), &App::languageChanged, this, [this] { later(); });
         later();
     }
     void activate() override { m_cells[0]->focusFirst(); }
 protected:
     void compute() override
     {
-        const int serial = next(), op = m_op->currentIndex();
+        const int op = m_op->currentIndex();
         const QChar dec = App::get().decimal();
         const QStringList a = m_cells[0]->texts(), b = m_cells[1]->texts();
         const int ar = m_cells[0]->rows(), ac = m_cells[0]->cols(), br = m_cells[1]->rows(), bc = m_cells[1]->cols();
-        auto blank = [](const QStringList &t) { return std::all_of(t.begin(), t.end(), [](const QString &s) { return s.trimmed().isEmpty(); }); };
-        struct Out { QString error; int cols = 0; QStringList cells; };
+        struct Out { QString error; int cols = 0; QVector<Shown> cells; };
+        const Angle angle = App::get().angle;
         auto finish = [=](Out o) {
-            if (stale(serial)) return;
-            while (m_grid->count()) { auto *i = m_grid->takeAt(0); delete i->widget(); delete i; }
-            m_message->setText(o.error);
-            m_message->setVisible(!o.error.isEmpty());
+            shrink(m_grid);
+            say(m_message, o.error);
             m_plain.clear();
             for (int i = 0; i < o.cells.size(); ++i) {
-                auto *l = new QLabel(o.cells[i]);
+                auto *l = new QLabel(o.cells[i].text);
                 l->setAlignment(Qt::AlignCenter);
                 l->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 l->setStyleSheet(o.cells.size() == 1 ? "font-size:26px" : "font-size:15px;padding:4px");
                 m_grid->addWidget(l, i / o.cols, i % o.cols);
-                m_plain += QString(o.cells[i]).replace(u'−', u'-').remove(App::get().format.group.isEmpty() ? QStringLiteral("\1") : App::get().format.group)
-                    + (i % o.cols == o.cols - 1 ? u'\n' : u'\t');
+                m_plain += o.cells[i].copy + (i % o.cols == o.cols - 1 ? u'\n' : u'\t');
             }
             m_copy->setVisible(!o.cells.isEmpty());
         };
-        if (blank(a) || (op < 3 && blank(b))) { finish({T("Fill in the cells. An empty one counts as 0."), 0, {}}); return; }
+        if (blank(a) || (op < 3 && blank(b))) { App::get().cancel(this); finish({T("Fill in the cells. An empty one counts as 0."), 0, {}}); return; }
         App::get().run(this, [=] {
             Out o;
-            const auto A = Cells::read(a, ar, ac, dec, &o.error);
+            const auto A = Cells::read(a, ar, ac, dec, angle, &o.error);
             if (!A) return o;
-            const auto B = op < 3 ? Cells::read(b, br, bc, dec, &o.error) : Matrix();
+            const auto B = op < 3 ? Cells::read(b, br, bc, dec, angle, &o.error) : Matrix();
             if (!B) return o;
             std::optional<Matrix> r;
             Matrix one(1, 1);
@@ -1221,19 +1223,20 @@ private:
 
 // ---- money ---------------------------------------------------------------------------------------------
 
-QString cents(const Q &q) // two decimals, half away from zero
+Shown cents(const Q &q) // two decimals, half away from zero
 {
     mpz_class n = abs(q.get_num()) * 200 + q.get_den(), d = 2 * q.get_den();
     const mpz_class c = n / d;
-    QString s = QString::fromStdString(c.get_str()).rightJustified(3, u'0');
-    QString whole = s.left(s.size() - 2);
-    for (int i = int(whole.size()) - 3; i > 0; i -= 3) whole.insert(i, App::get().format.group);
-    return (q < 0 && c != 0 ? QStringLiteral("−") : QString()) + whole + App::get().decimal() + s.right(2);
+    const QString s = QString::fromStdString(c.get_str()).rightJustified(3, u'0');
+    const QString whole = s.left(s.size() - 2), rest = App::get().decimal() + s.right(2);
+    const bool minus = q < 0 && c != 0;
+    return {(minus ? QStringLiteral("−") : QString()) + groupDigits(whole, App::get().format.group) + rest, (minus ? QStringLiteral("-") : QString()) + whole + rest};
 }
-Q power(Q b, unsigned long n)
+Q power(const Q &b, unsigned long n)
 {
-    Q r = 1;
-    for (; n; n >>= 1, b *= b) if (n & 1) r *= b;
+    Q r;
+    mpz_pow_ui(r.get_num_mpz_t(), b.get_num_mpz_t(), n);
+    mpz_pow_ui(r.get_den_mpz_t(), b.get_den_mpz_t(), n);
     return r;
 }
 
@@ -1303,8 +1306,8 @@ public:
         for (const MoneyTool &t : moneyTools()) names << t.name;
         m_tool = choices(names, "Calculation");
         box->addWidget(m_tool);
-        m_stack = new QVBoxLayout;
-        box->addLayout(m_stack);
+        auto *stack = new QVBoxLayout;
+        box->addLayout(stack);
         for (const MoneyTool &t : moneyTools()) {
             Set s;
             s.box = new QWidget;
@@ -1314,7 +1317,7 @@ public:
             v->addSpacing(8);
             for (int i = 0; i < t.out.size(); ++i) { s.out << result(t.out[i], i == 0); v->addWidget(s.out.last()); }
             s.box->setVisible(m_sets.isEmpty());
-            m_stack->addWidget(s.box);
+            stack->addWidget(s.box);
             m_sets << s;
         }
         m_message = new QLabel;
@@ -1337,38 +1340,37 @@ public:
 protected:
     void compute() override
     {
-        const int serial = next(), at = m_tool->currentIndex();
+        const int at = m_tool->currentIndex();
         QStringList t;
         for (NumEdit *e : m_sets[at].in) t << e->text();
         const QChar dec = App::get().decimal();
-        struct Out { QString error; QStringList text, plain; };
+        const Angle angle = App::get().angle;
+        struct Out { QString error; QVector<Shown> out; };
         App::get().run(this, [=] {
             Out o;
             QVector<Q> v;
             for (const QString &s : t) {
                 if (s.trimmed().isEmpty()) return o;
-                const Number1 n = readNumber(s, dec);
+                const Number1 n = readNumber(s, dec, angle);
                 if (!n.q) { o.error = numberError(s, n.err); return o; }
                 v << *n.q;
             }
             const MoneyTool &m = moneyTools()[at];
             const QVector<Q> r = m.f(v, o.error);
             for (int i = 0; i < r.size(); ++i) {
-                if (m.percent.contains(i)) { const Value x = fromQ(r[i]); o.text << format(x, App::get().format); o.plain << plain(x, App::get().format); }
-                else { o.text << cents(r[i]); o.plain << QString(o.text.last()).remove(App::get().format.group.isEmpty() ? QStringLiteral("\1") : App::get().format.group).replace(u'−', u'-'); }
+                if (!m.percent.contains(i)) { o.out << cents(r[i]); continue; }
+                const Value x = fromQ(r[i]);
+                o.out << Shown{format(x, App::get().format), plain(x, App::get().format)};
             }
             return o;
         }, [=](Out o) {
-            if (stale(serial)) return;
-            m_message->setText(o.error);
-            m_message->setVisible(!o.error.isEmpty());
-            for (int i = 0; i < m_sets[at].out.size(); ++i) m_sets[at].out[i]->set(o.text.value(i), o.plain.value(i));
+            say(m_message, o.error);
+            for (int i = 0; i < m_sets[at].out.size(); ++i) m_sets[at].out[i]->set(o.out.value(i).text, o.out.value(i).copy);
         });
     }
 private:
     struct Set { QWidget *box; QVector<NumEdit *> in; QVector<ResultRow *> out; };
     QComboBox *m_tool;
-    QVBoxLayout *m_stack;
     QVector<Set> m_sets;
     QLabel *m_message, *m_note;
 };
@@ -1432,7 +1434,6 @@ public:
         m_r[0]->strong = true;
         box->addStretch(1);
         connect(m_kind, &QComboBox::currentIndexChanged, this, [this] { later(); });
-        connect(&App::get(), &App::languageChanged, this, [this] { later(); });
         compute();
     }
 protected:
@@ -1483,7 +1484,7 @@ protected:
             const int s = m_sign->currentIndex() ? -1 : 1;
             const QDate d = a.addMonths(s * (m_n[0]->value() * 12 + m_n[1]->value())).addDays(qint64(s) * (m_n[2]->value() * 7 + m_n[3]->value()));
             const bool ok = d.isValid() && d.year() >= 1 && d.year() <= 9999;
-            put(0, T("Result"), ok ? loc.toString(d, QLocale::ShortFormat).isEmpty() ? QString() : d.toString(m_a->displayFormat()) : T("Out of the calendar"));
+            put(0, T("Result"), ok ? d.toString(m_a->displayFormat()) : T("Out of the calendar"));
             put(1, T("Day of the week"), ok ? loc.dayName(d.dayOfWeek()) : QString());
             put(2, {}, {});
             put(3, {}, {});

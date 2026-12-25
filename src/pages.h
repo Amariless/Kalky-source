@@ -1,7 +1,6 @@
 #pragma once
 #include "tools.h"
 #include "ui.h"
-#include <QElapsedTimer>
 #include <QLabel>
 #include <QScrollArea>
 #include <functional>
@@ -9,7 +8,7 @@
 struct Entry {
     QString expr; // decimal point ".", whatever the region
     calc::Value value;
-    QString mode;
+    calc::Angle angle = calc::Angle::Deg; // it was calculated with
 };
 
 // One line of JSON per calculation; written at once, so nothing is lost.
@@ -37,7 +36,6 @@ public:
     using QWidget::QWidget;
     virtual void activate() {}                 // shown: put the cursor in place
     virtual bool insertText(const QString &) { return false; } // from the side panel
-    virtual void useEntry(const Entry &) {}
 };
 
 class CalcPage : public Page
@@ -48,7 +46,7 @@ public:
     void setScientific(bool on);
     void activate() override;
     bool insertText(const QString &t) override;
-    void useEntry(const Entry &e) override;
+    void useEntry(const Entry &e);
     void setText(const QString &t);
 Q_SIGNALS:
     void wantFunctions();
@@ -68,15 +66,16 @@ private:
     NumEdit *m_entry;
     ResultLabel *m_result;
     QAbstractButton *m_angle;
-    QWidget *m_fnBox, *m_pad;
+    QWidget *m_fnBox;
     class QGridLayout *m_fnGrid;
     class QBoxLayout *m_keys;
     QVector<Key *> m_fn, m_all;
     Key *m_inv, *m_hyp;
     QTimer *m_wait;
     bool m_sci = false, m_wide = false, m_committed = false, m_busy = false;
-    int m_serial = 0, m_back = -1;
-    QString m_ans, m_draft;
+    int m_back = -1;
+    Entry m_last; // what Ans is
+    QString m_draft;
 };
 
 Page *makeToolPage(int mode, QWidget *parent); // every mode but the first two

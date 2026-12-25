@@ -4,11 +4,14 @@
 #include "engine.h"
 #include <QAbstractButton>
 #include <QComboBox>
+#include <QHash>
 #include <QLineEdit>
+#include <QMutex>
 #include <QPointer>
 #include <QSettings>
 #include <QThread>
 #include <QVBoxLayout>
+#include <QWaitCondition>
 
 QString T(const char *english); // the interface text in the chosen language
 QStringList languages();        // "en", "es"…
@@ -18,10 +21,12 @@ QString systemLanguage();
 
 struct Look {
     enum Kind { Native, Desk, Pocket, Fluorescent } kind = Native;
+    QString theme;
     bool dark = false;
     QColor window, display, text, dim;   // text and dim are read on window
     QColor onDisplay, dimDisplay, error; // read on display
     QColor key, onKey, op, onOp, fn, onFn, accent, onAccent, line;
+    bool operator==(const Look &) const = default;
 };
 const Look &look();
 Look makeLook(Look::Kind kind, const QString &theme); // for the previews too
@@ -36,33 +41,46 @@ public:
     calc::Format format;
     calc::Angle angle = calc::Angle::Deg;
     QChar decimal() const { return format.decimal; }
-    void reload();      // after changing a setting: language, numbers, colours
+    void reload();      // after changing a setting: tells what is new
     void setAngle(calc::Angle a);
 
-    // Runs `work` on the calculating thread and gives the answer back here,
-    // unless `context` is gone by then.
+    // Runs `work` on the calculating thread and gives the answer back here.
+    // Only the newest work of each context counts: it stops the one before.
+    // While `work` runs, the language and the number format do not change.
     template <typename Work, typename Done>
     void run(QObject *context, Work work, Done done)
     {
-        QMetaObject::invokeMethod(m_worker, [=, guard = QPointer<QObject>(context)]() mutable {
+        const quint64 id = cancel(context);
+        QMetaObject::invokeMethod(m_worker, [=, this, guard = QPointer<QObject>(context)]() mutable {
+            if (!begin(context, id)) return;
             auto result = work();
-            QMetaObject::invokeMethod(this, [guard, done, result = std::move(result)]() mutable {
-                if (guard) done(std::move(result));
+            end();
+            QMetaObject::invokeMethod(this, [this, context, id, guard, done, result = std::move(result)]() mutable {
+                if (guard && m_newest.value(context) == id) done(std::move(result));
             }, Qt::QueuedConnection);
         }, Qt::QueuedConnection);
     }
+    quint64 cancel(QObject *context); // what it asked for is no longer wanted
     void stop();
 
 Q_SIGNALS:
     void lookChanged();
     void languageChanged();
-    void formatChanged();
+    void formatChanged(); // also with a new language: every text is made again
     void angleChanged();
 
 private:
     App();
+    bool begin(QObject *context, quint64 id);
+    void end();
+    void quiet(); // forgets all work and waits until none is running
     QThread m_thread;
     QObject *m_worker;
+    QMutex m_lock; // guards these
+    QWaitCondition m_idle;
+    QHash<QObject *, quint64> m_newest;
+    QObject *m_running = nullptr;
+    quint64 m_count = 0;
 };
 
 QString errorText(calc::Err e, const QString &what = {});
@@ -82,8 +100,6 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
     void focusInEvent(QFocusEvent *e) override;
-Q_SIGNALS:
-    void pasted();
 public:
     void pasteClean();
     static QPointer<NumEdit> last; // where on-screen keys write
@@ -118,6 +134,7 @@ class ResultLabel : public QWidget
 public:
     explicit ResultLabel(QWidget *parent = nullptr);
     void set(const QString &text, const QString &copy, bool dim, bool error = false);
+    void setValue(const calc::Value &v, const calc::Format &f, bool dim = false);
     void setNote(const QString &text); // small, before it: "≈ 22/7", "Copied"
     QString copyText() const { return m_copy; }
     void copy();
@@ -160,4 +177,5 @@ private:
 // The style sheet takes the arrow away; this draws it.
 void drawArrow(QWidget *w);
 QComboBox *combo(const QStringList &items, const QString &accessibleName);
+QString segmentFamily(); // of the segment font
 QFont displayFont(const QString &text, qreal px); // segments when the look has them
