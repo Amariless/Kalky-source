@@ -14,6 +14,7 @@ QString T(const char *english); // the interface text in the chosen language
 QStringList languages();        // "en", "es"…
 int languageIndex();
 QString resolvedLanguage();
+QString systemLanguage();
 
 struct Look {
     enum Kind { Native, Desk, Pocket, Fluorescent } kind = Native;

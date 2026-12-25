@@ -1,5 +1,6 @@
 // Drives the real window with the keyboard and mouse, without a screen.
-// ui [folder]: also saves pictures of every mode and look there.
+// ui [folder [language]]: also saves pictures of every mode and look there.
+// ui folder language currency: only downloads the currency rates and shows what came out.
 #include "../src/window.h"
 #include <QtTest>
 #include <QtWidgets>
@@ -33,6 +34,20 @@ int main(int argc, char **argv)
     shot("welcome");
     for (auto *b : w.findChildren<QPushButton *>()) if (b->isDefault()) { b->click(); break; }
     QTest::qWait(300);
+    if (argc > 3) {
+        s.setValue("category", "Currency");
+        s.setValue("units/Currency", QStringList{"USD", "EUR"});
+        w.setMode(4);
+        auto *page = w.findChild<QStackedWidget *>()->currentWidget();
+        page->findChild<NumEdit *>()->setText("1000");
+        QTest::qWait(6000);
+        shot("currency");
+        for (auto *l : page->findChildren<QLabel *>()) if (l->isVisible()) printf("%s\n", qPrintable(l->text()));
+        printf("1000 USD = %s EUR, %d currencies\n", qPrintable(page->findChild<ResultLabel *>()->copyText()), page->findChildren<QComboBox *>()[1]->count());
+        fflush(stdout);
+        App::get().stop();
+        return 0;
+    }
     auto *entry = w.findChild<CalcPage *>()->findChild<NumEdit *>();
     auto *result = w.findChild<CalcPage *>()->findChild<ResultLabel *>();
     auto keys = [&](const char *k) { QTest::keyClicks(entry, k); QTest::qWait(150); };

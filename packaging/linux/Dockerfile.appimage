@@ -1,0 +1,20 @@
+# On top of kalky-build: a recent Qt (still fine with glibc 2.35), its ICU cut
+# down to the interface languages, and the tools that make the AppImage.
+FROM kalky-build
+RUN apt-get install -y --no-install-recommends python3-pip unzip zsync libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+    libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 libxcb-randr0 \
+    libwayland-client0 libwayland-cursor0 libwayland-egl1 libegl1 libdbus-1-3 libcups2 libsm6 libice6 libbrotli1 libcom-err2 >/dev/null \
+ && python3 -m pip install -q --upgrade pip setuptools wheel && python3 -m pip install -q "cmake~=3.31" \
+    "aqtinstall @ git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4"
+ARG QT=6.12.1
+RUN aqt install-qt linux desktop $QT linux_gcc_64 -O /opt/qt --archives qtbase qtwayland icu && ln -s /opt/qt/$QT/gcc_64 /opt/qt/current
+COPY slim-icu.sh /tmp/
+RUN bash /tmp/slim-icu.sh /opt/qt/current/lib && rm -rf /tmp/*
+RUN cd /opt && for t in "linuxdeploy/releases/download/continuous/linuxdeploy" "linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt"; do \
+      f=$(basename $t); curl -fsSL -o $f https://github.com/linuxdeploy/$t-x86_64.AppImage; chmod +x $f; printf '\0\0\0' | dd of=$f bs=1 seek=8 count=3 conv=notrunc status=none; done \
+ && curl -fsSL -o runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+ && curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage && chmod +x appimagetool \
+ && echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime" | sha256sum -c \
+ && echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c \
+ && printf '\0\0\0' | dd of=appimagetool bs=1 seek=8 count=3 conv=notrunc status=none
+ENV PATH=/opt/qt/current/bin:/usr/local/bin:/usr/bin:/bin APPIMAGE_EXTRACT_AND_RUN=1

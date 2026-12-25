@@ -20,14 +20,17 @@ QStringList languages()
 int languageIndex() { return g_language; }
 QString resolvedLanguage() { return QString::fromLatin1(Languages[g_language]); }
 
+// The interface language, which may differ from the number format.
+QString systemLanguage()
+{
+    for (const QString &l : QLocale::system().uiLanguages())
+        if (languages().contains(l.left(2))) return l.left(2);
+    return QStringLiteral("en");
+}
+
 static void loadLanguage(QString code)
 {
-    if (code.isEmpty()) {
-        // The interface language, which may differ from the number format.
-        for (const QString &l : QLocale::system().uiLanguages()) {
-            if (languages().contains(l.left(2))) { code = l.left(2); break; }
-        }
-    }
+    if (code.isEmpty()) code = systemLanguage();
     g_language = std::max(0, int(languages().indexOf(code)));
     g_texts.clear();
     if (!g_language) return;

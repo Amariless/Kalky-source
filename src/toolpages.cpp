@@ -497,7 +497,7 @@ public:
         box->addWidget(m_b);
         m_note = new QLabel;
         m_note->setWordWrap(true);
-        m_note->setOpenExternalLinks(true);
+        connect(m_note, &QLabel::linkActivated, this, [this](const QString &l) { if (l == u"retry") refresh(); else QDesktopServices::openUrl(l); });
         note(m_note);
         box->addWidget(m_note);
         m_all = new QVBoxLayout;
@@ -604,7 +604,7 @@ protected:
         if (money) {
             QString n;
             if (m_loading) n = T("Getting today's rates…") + u' ';
-            else if (m_failed) n = T("The rates could not be updated.") + u' ';
+            else if (m_failed) n = T("The rates could not be updated.") + QStringLiteral(" <a href=\"retry\">") + T("Try again") + QStringLiteral("</a>. ");
             if (m_rates.when.isValid()) n += T("Rates of %1.").arg(QLocale(resolvedLanguage()).toString(m_rates.when.date(), QLocale::LongFormat)) + u' ';
             m_note->setText(n + QStringLiteral("<a href=\"https://www.exchangerate-api.com\">Rates By Exchange Rate API</a>"));
         }
@@ -623,7 +623,7 @@ protected:
             }, [=](Value v) {
                 if (stale(serial)) return;
                 Format f = App::get().format; // rates have about six certain digits
-                f.digits = std::min(f.digits, 7);
+                if (from != to) f.digits = std::min(f.digits, 7);
                 if (v.ok()) m_to->set(format(v, f), plain(v, f), false);
                 else m_to->set(errorText(v.err, v.what), {}, false, true);
             });

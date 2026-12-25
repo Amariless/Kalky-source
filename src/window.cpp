@@ -183,9 +183,16 @@ QComboBox *setting(const char *key, const char *fallback, const QVector<Option> 
     });
     return c;
 }
-const QVector<Option> languageOptions{{"Automatic (system language)", ""}, {"Español", "es"}, {"English", "en"}, {"Português", "pt"},
+const QVector<Option> languageOptions{{"Automatic (%1)", ""}, {"Español", "es"}, {"English", "en"}, {"Português", "pt"},
                                       {"Français", "fr"}, {"Deutsch", "de"}, {"Italiano", "it"}};
-const QVector<Option> themeOptions{{"Follow the system", "system"}, {"Light", "light"}, {"Dark", "dark"}, {"The desktop's own colours", "desktop"}};
+// "Automatic (Español)": says which one it is.
+QComboBox *languageSetting(QWidget *context)
+{
+    auto *c = setting("language", "", languageOptions, "Language", context, false);
+    c->setItemText(0, c->itemText(0).arg(c->itemText(c->findData(systemLanguage()))));
+    return c;
+}
+const QVector<Option> themeOptions{{"Follow the system", "system"}, {"Light", "light"}, {"Dark", "dark"}, {"Desktop colours", "desktop"}};
 
 } // namespace
 
@@ -596,7 +603,7 @@ void Window::showSettings()
         section("Appearance");
         v->addWidget(lookCards(this));
         row("Theme", setting("theme", "system", themeOptions, "Theme", this));
-        row("Language", setting("language", "", languageOptions, "Language", this, false));
+        row("Language", languageSetting(this));
         section("Numbers");
         row("Separators", setting("numbers", "system", {{"As in the system", "system"}, {"1,234.56", "point"}, {"1.234,56", "comma"}}, "Separators", this));
         check("Separate thousands", "grouping", true);
@@ -658,7 +665,7 @@ void Window::welcome()
         v->addLayout(h);
     };
     row("Theme", setting("theme", "system", themeOptions, "Theme", this));
-    row("Language", setting("language", "", languageOptions, "Language", this, false));
+    row("Language", languageSetting(this));
     row("Numbers", setting("numbers", "system", {{"As in the system", "system"}, {"1,234.56", "point"}, {"1.234,56", "comma"}}, "Numbers", this));
     auto *start = combo({T(modes()[0].name), T(modes()[1].name)}, T("Start with"));
     start->setCurrentIndex(m_mode == 1);

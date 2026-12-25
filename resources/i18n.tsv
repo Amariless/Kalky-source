@@ -116,7 +116,6 @@ Change mode	Cambiar de modo	Mudar de modo	Changer de mode	Modus wechseln	Cambia 
 Degrees, radians or gradians	Grados, radianes o gradianes	Graus, radianos ou grados	Degrés, radians ou grades	Grad, Radiant oder Gon	Gradi, radianti o gradienti
 Mode menu	Menú de modos	Menu de modos	Menu des modes	Modusmenü	Menu delle modalità
 Language	Idioma	Idioma	Langue	Sprache	Lingua
-Automatic (system language)	Automático (idioma del sistema)	Automático (idioma do sistema)	Automatique (langue du système)	Automatisch (Systemsprache)	Automatico (lingua del sistema)
 Last result	Último resultado	Último resultado	Dernier résultat	Letztes Ergebnis	Ultimo risultato
 Linear system, 2 unknowns	Sistema lineal, 2 incógnitas	Sistema linear, 2 incógnitas	Système linéaire, 2 inconnues	Lineares System, 2 Unbekannte	Sistema lineare, 2 incognite
 Linear system, 3 unknowns	Sistema lineal, 3 incógnitas	Sistema linear, 3 incógnitas	Système linéaire, 3 inconnues	Lineares System, 3 Unbekannte	Sistema lineare, 3 incognite
@@ -182,7 +181,8 @@ Theme	Tema	Tema	Thème	Design	Tema
 Follow the system	Seguir al sistema	Seguir o sistema	Suivre le système	Wie das System	Segui il sistema
 Light	Claro	Claro	Clair	Hell	Chiaro
 Dark	Oscuro	Escuro	Sombre	Dunkel	Scuro
-The desktop's own colours	Los colores del escritorio	As cores da área de trabalho	Les couleurs du bureau	Farben des Desktops	I colori del desktop
+Automatic (%1)	Automático (%1)	Automático (%1)	Automatique (%1)	Automatisch (%1)	Automatica (%1)
+Desktop colours	Colores del escritorio	Cores do sistema	Couleurs du bureau	Farben des Desktops	Colori del desktop
 There are infinitely many solutions.	Hay infinitas soluciones.	Há infinitas soluções.	Il y a une infinité de solutions.	Es gibt unendlich viele Lösungen.	Ci sono infinite soluzioni.
 There is a ) without its (	Hay un ) sin su (	Há um ) sem o seu (	Il y a une ) sans sa (	Eine ) ohne ihre (	C'è una ) senza la sua (
 There is no real solution.	No hay solución real.	Não há solução real.	Il n'y a pas de solution réelle.	Es gibt keine reelle Lösung.	Non c'è soluzione reale.
@@ -331,3 +331,4 @@ Wien displacement constant	Constante de Wien	Constante de Wien	Constante de Wien
 Standard atmosphere	Atmósfera estándar	Atmosfera padrão	Atmosphère normale	Normalatmosphäre	Atmosfera standard
 Astronomical unit	Unidad astronómica	Unidade astronômica	Unité astronomique	Astronomische Einheit	Unità astronomica
 Light-year	Año luz	Ano-luz	Année-lumière	Lichtjahr	Anno luce
+Try again	Reintentar	Tentar novamente	Réessayer	Erneut versuchen	Riprova
