@@ -47,17 +47,19 @@ Qt Widgets gana en todo, funciona desde Qt 6.2 (Ubuntu 22.04) y sirve para Windo
 - Las celdas con fracciones son exactas en matrices y sistemas. Con raíces o π, lo que queda 40 cifras por debajo de las celdas cuenta como cero.
 - En ecuaciones periódicas se busca en dos vueltas a cada lado; con restos o redondeos, entre −20 y 20. Kalky avisa de que puede haber más.
 - Un trabajo nuevo cancela el anterior de la misma página, para que un cálculo lento no haga esperar.
+- La barra de título es propia, como en las otras apps de Alejo: la fila del modo, el historial y el menú hace también de barra, para no gastar otra línea. Por eso el ancho mínimo es de 390 px y el inicial de 430: así ningún nombre de modo se corta en ningún idioma.
+- El cursor de texto no parpadea: con el campo activo, el parpadeo gastaba 1 o 2 centésimas de segundo de CPU cada 10 s en reposo. Fijo, gasta 0.
 
 ## Paquetes
 
 - El .deb y el .rpm usan el Qt del sistema (6.2 o posterior). El AppImage lleva Qt 6.12.1 con ICU reducido, OpenSSL y `libOpenGL`, que Ubuntu, Debian y Fedora no siempre traen.
 - Desde Qt 6.4, Debian y Ubuntu separan el complemento de X11: la dependencia es `libqt6gui6 (>= 6.4) | qt6-qpa-plugins`.
 
-## Medidas de la 1.0.0
+## Medidas de la 1.1.0
 
 Sesión Wayland virtual en el Ryzen de Alejo, sin límite de hilos, con `tests/startup.py`, 25/12/2026. Falta medir en el portátil con Athlon 3050U.
 
 | | Primer dibujo | Memoria privada | CPU en 10 s de reposo |
 |---|---|---|---|
-| Compilación normal | 77 ms | 16 MB | 0 |
-| AppImage | 136 ms | 38 MB | 0 |
+| Paquete de Arch | 78 ms | 18 MB | 0 |
+| AppImage | 116 ms | 36 MB | 0 |

@@ -1,5 +1,6 @@
 #include "window.h"
 #include <QApplication>
+#include <QStyleHints>
 #include <QTextStream>
 #include <cstring>
 
@@ -20,6 +21,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--help")) { puts("kalky              open the calculator\nkalky -e \"2+2\"     calculate and print (angles in radians)\nkalky --version"); return 0; }
     QApplication::setStyle("Fusion");
     QApplication app(argc, argv);
+    QGuiApplication::styleHints()->setCursorFlashTime(0); // a blinking cursor would keep waking the processor
     QApplication::setApplicationName("kalky");
     QApplication::setApplicationDisplayName("Kalky");
     QApplication::setApplicationVersion(KALKY_VERSION);

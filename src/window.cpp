@@ -162,6 +162,27 @@ protected:
     void paintEvent(QPaintEvent *e) override { QToolButton::paintEvent(e); drawArrow(this); }
 };
 
+// A message in the window's own style: no system frame, moved from anywhere.
+class Message : public QMessageBox
+{
+public:
+    Message(const QString &title, const QString &text, StandardButton button, QWidget *parent)
+        : QMessageBox(NoIcon, title, QStringLiteral("<h3>") + title + QStringLiteral("</h3>") + text, button, parent, Qt::Dialog | Qt::FramelessWindowHint)
+    {
+        this->button(button)->setText(T(button == Cancel ? "Cancel" : "Close"));
+        this->button(button)->setIcon({});
+    }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), look().window);
+        p.setPen(look().line);
+        p.drawRect(rect().adjusted(0, 0, -1, -1));
+    }
+    void mousePressEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && windowHandle()) windowHandle()->startSystemMove(); }
+};
+
 struct Option { const char *text, *value; };
 // A list bound to a setting.
 QComboBox *setting(const char *key, const char *fallback, const QVector<Option> &options, const char *name, QWidget *context, bool translate = true)
@@ -190,13 +211,120 @@ QComboBox *languageSetting(QWidget *context)
 const QVector<Option> numberOptions{{"As in the system", "system"}, {"1,234.56", "point"}, {"1.234,56", "comma"}};
 const QVector<Option> themeOptions{{"Follow the system", "system"}, {"Light", "light"}, {"Dark", "dark"}, {"Desktop colours", "desktop"}};
 
+class TitleButton : public QAbstractButton
+{
+public:
+    explicit TitleButton(const char *picture) : picture(picture) { setFocusPolicy(Qt::NoFocus); setAttribute(Qt::WA_Hover); setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding); }
+    QString picture;
+    QSize sizeHint() const override { return {34, 40}; }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        const Look &l = look();
+        const bool closing = picture == u"close", over = underMouse() || isDown();
+        if (over) {
+            QColor c = closing ? QColor(isDown() ? 0xC50F1F : 0xE81123) : l.text;
+            if (!closing) c.setAlpha(isDown() ? 50 : 28);
+            p.fillRect(rect(), c);
+        }
+        ::icon(picture, over && closing ? QColor(Qt::white) : l.text).paint(&p, QRect((width() - 18) / 2, (height() - 18) / 2, 18, 18));
+    }
+};
+
 } // namespace
+
+// The top row is the title bar: the window is moved from its empty space.
+class TitleBar : public QWidget
+{
+public:
+    explicit TitleBar(QWidget *window)
+    {
+        for (TitleButton *b : {&minimize, &maximize, &close}) b->setParent(this);
+        connect(&minimize, &QAbstractButton::clicked, window, &QWidget::showMinimized);
+        connect(&maximize, &QAbstractButton::clicked, this, [this] { toggle(); });
+        connect(&close, &QAbstractButton::clicked, window, &QWidget::close);
+    }
+    void retranslate()
+    {
+        const bool big = window()->isMaximized();
+        maximize.picture = big ? "restore" : "maximize";
+        const QPair<QWidget *, QString> names[]{{&minimize, T("Minimize")}, {&maximize, big ? T("Restore the window") : T("Maximize")}, {&close, T("Close")}};
+        for (const auto &[b, t] : names) { b->setToolTip(t); b->setAccessibleName(t); }
+        update();
+    }
+    TitleButton minimize{"minus"}, maximize{"maximize"}, close{"close"};
+    QString title; // while the mode button is away
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (title.isEmpty()) return;
+        QPainter p(this);
+        QFont f = font();
+        f.setPixelSize(14);
+        f.setWeight(QFont::DemiBold);
+        p.setFont(f);
+        p.setPen(look().text);
+        p.drawText(rect().adjusted(18, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, title);
+    }
+    void mousePressEvent(QMouseEvent *e) override { m_down = e->button() == Qt::LeftButton; m_from = e->pos(); }
+    void mouseMoveEvent(QMouseEvent *e) override
+    {
+        // Only once the pointer travels, so that a double click still arrives.
+        if (!m_down || (e->pos() - m_from).manhattanLength() < 4 || !window()->windowHandle()) return;
+        m_down = false;
+        window()->windowHandle()->startSystemMove();
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { m_down = false; }
+    void mouseDoubleClickEvent(QMouseEvent *e) override { m_down = false; if (e->button() == Qt::LeftButton) toggle(); }
+private:
+    void toggle() { window()->isMaximized() ? window()->showNormal() : window()->showMaximized(); }
+    bool m_down = false;
+    QPoint m_from;
+};
+
+// An invisible ring over the window's border, to resize it.
+class Edges : public QWidget
+{
+public:
+    explicit Edges(QWidget *window) : QWidget(window) { setMouseTracking(true); }
+    void place()
+    {
+        setGeometry(parentWidget()->rect());
+        setMask(QRegion(rect()) - QRegion(rect().adjusted(Wide, Wide - 1, -Wide, -Wide)));
+        raise();
+    }
+protected:
+    void mouseMoveEvent(QMouseEvent *e) override
+    {
+        const Qt::Edges at = edges(e->pos());
+        const bool side = at & (Qt::LeftEdge | Qt::RightEdge), end = at & (Qt::TopEdge | Qt::BottomEdge);
+        const bool falling = at == (Qt::LeftEdge | Qt::TopEdge) || at == (Qt::RightEdge | Qt::BottomEdge);
+        setCursor(side && end ? (falling ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor) : side ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+    }
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        if (e->button() == Qt::LeftButton && window()->windowHandle()) window()->windowHandle()->startSystemResize(edges(e->pos()));
+    }
+private:
+    enum { Wide = 5, Corner = 14 };
+    Qt::Edges edges(QPoint p) const // near a corner, both sides
+    {
+        Qt::Edges at;
+        const bool end = p.y() < Wide || p.y() >= height() - Wide, side = p.x() < Wide || p.x() >= width() - Wide;
+        const int x = end ? Corner : Wide, y = side ? Corner : Wide;
+        if (p.x() < x) at |= Qt::LeftEdge; else if (p.x() >= width() - x) at |= Qt::RightEdge;
+        if (p.y() < y) at |= Qt::TopEdge; else if (p.y() >= height() - y) at |= Qt::BottomEdge;
+        return at;
+    }
+};
 
 // ---- window -----------------------------------------------------------------------------
 
 Window::Window()
 {
     setWindowTitle(QStringLiteral("Kalky"));
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     m_history = new History(this);
     m_center = new QWidget;
     setCentralWidget(m_center);
@@ -204,8 +332,12 @@ Window::Window()
     box->setContentsMargins(0, 0, 0, 0);
     box->setSpacing(0);
 
-    auto *bar = new QHBoxLayout;
-    bar->setContentsMargins(8, 6, 8, 2);
+    m_bar = new TitleBar(this);
+    setMenuWidget(m_bar);
+    auto *bar = new QHBoxLayout(m_bar);
+    bar->setContentsMargins(0, 0, 0, 0);
+    bar->setSpacing(0);
+    bar->addSpacing(8);
     m_modeButton = new MenuButton;
     m_modeButton->setPopupMode(QToolButton::InstantPopup);
     m_modeButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -215,12 +347,16 @@ Window::Window()
     connect(m_historyButton, &QToolButton::clicked, this, [this] { openPanel(m_panel == 0 ? -1 : 0); });
     m_menuButton = new QToolButton;
     m_menuButton->setPopupMode(QToolButton::InstantPopup);
+    for (QToolButton *b : {m_historyButton, m_menuButton}) { b->setFixedWidth(36); b->setStyleSheet("padding:6px 5px"); }
     for (QToolButton *b : {m_modeButton, m_historyButton, m_menuButton}) b->setIconSize({20, 20});
     bar->addWidget(m_modeButton);
+    bar->addSpacing(14); // always somewhere to hold it
     bar->addStretch(1);
     bar->addWidget(m_historyButton);
     bar->addWidget(m_menuButton);
-    box->addLayout(bar);
+    bar->addSpacing(4);
+    for (QWidget *b : {static_cast<QWidget *>(&m_bar->minimize), static_cast<QWidget *>(&m_bar->maximize), static_cast<QWidget *>(&m_bar->close)}) bar->addWidget(b);
+    m_edges = new Edges(this);
 
     m_stack = new QStackedWidget;
     box->addWidget(m_stack, 1);
@@ -240,9 +376,8 @@ Window::Window()
     m_sideTitle->setStyleSheet("font-size:15px;font-weight:600;padding-left:6px");
     m_clear = new QToolButton;
     connect(m_clear, &QToolButton::clicked, this, [this] {
-        QMessageBox ask(QMessageBox::NoIcon, T("Clear history"), T("Delete every calculation in the history? This cannot be undone."), QMessageBox::Cancel, this);
+        Message ask(T("Clear history"), T("Delete every calculation in the history? This cannot be undone."), QMessageBox::Cancel, this);
         auto *yes = ask.addButton(T("Delete all"), QMessageBox::AcceptRole);
-        ask.button(QMessageBox::Cancel)->setText(T("Cancel"));
         ask.exec();
         if (ask.clickedButton() == yes) m_history->clear();
     });
@@ -352,8 +487,8 @@ Window::Window()
 
     QSettings *set = App::get().settings;
     const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
-    setMinimumSize(std::min(330, screen.width()), std::min(430, screen.height()));
-    QSize size = set->value("size", QSize(390, 610)).toSize();
+    setMinimumSize(std::min(390, screen.width()), std::min(430, screen.height()));
+    QSize size = set->value("size", QSize(430, 610)).toSize();
     size = size.expandedTo(minimumSize()).boundedTo({screen.width(), screen.height() - 40});
     resize(size);
 
@@ -362,6 +497,7 @@ Window::Window()
     for (int i = 0; i < modes().size(); ++i) if (mode == QLatin1String(modes()[i].id)) at = i;
     retranslate();
     setMode(at);
+    placeFrame();
     if (!set->value("welcomed", false).toBool()) welcome();
     // Everything that can wait, waits until the window is on screen.
     QTimer::singleShot(300, this, [this] {
@@ -383,6 +519,7 @@ void Window::setMode(int i)
     App::get().settings->setValue("mode", QString::fromLatin1(modes()[i].id));
     m_modeButton->setText(T(modes()[i].name));
     m_modeButton->setIcon(icon(modes()[i].icon, look().text));
+    fitMode();
     placePanel();
 }
 
@@ -404,7 +541,7 @@ void Window::buildMenu()
     shown(o->addAction(T("Settings"), this, [this] { showSettings(); }), Qt::CTRL | Qt::Key_Comma);
     o->addSeparator();
     o->addAction(T("Keyboard"), this, [this] {
-        QMessageBox b(QMessageBox::NoIcon, T("Keyboard"), QStringLiteral("<table cellspacing=6>")
+        Message b(T("Keyboard"), QStringLiteral("<table cellspacing=6>")
             + [] {
                   QString r;
                   const QVector<QPair<const char *, const char *>> k{{"Enter, =", "Calculate"}, {"Esc", "Clear"}, {"↑ ↓", "Earlier calculations"}, {"Ctrl+C", "Copy the result"},
@@ -412,19 +549,24 @@ void Window::buildMenu()
                   for (const auto &x : k) r += QStringLiteral("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(QString::fromUtf8(x.first), T(x.second));
                   return r;
               }() + QStringLiteral("</table>"), QMessageBox::Close, this);
-        b.button(QMessageBox::Close)->setText(T("Close"));
         b.exec();
     });
     o->addAction(T("About Kalky"), this, [this] {
-        QMessageBox b(QMessageBox::NoIcon, T("About Kalky"),
-            QStringLiteral("<h3>Kalky %1</h3><p>%2</p><p><a href=\"https://github.com/Amariless/Kalky\">github.com/Amariless/Kalky</a><br>GPL-3.0-or-later</p><p>%3</p>")
+        Message b(T("About Kalky"),
+            QStringLiteral("<p>Kalky %1</p><p>%2</p><p><a href=\"https://github.com/Amariless/Kalky\">github.com/Amariless/Kalky</a><br>GPL-3.0-or-later</p><p>%3</p>")
                 .arg(QStringLiteral(KALKY_VERSION), T("A complete calculator that stays calm."),
                      T("Calculates with %1. Segment display font: %2. Exchange rates: %3.").arg(QStringLiteral("libqalculate"), QStringLiteral("DSEG"), QStringLiteral("Exchange Rate API"))),
             QMessageBox::Close, this);
-        b.button(QMessageBox::Close)->setText(T("Close"));
         b.exec();
     });
     m_menuButton->setMenu(o);
+}
+
+// The mode's icon only shows when its whole name fits next to it.
+void Window::fitMode()
+{
+    m_modeButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    if (m_bar->sizeHint().width() > width() - 2) m_modeButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
 }
 
 void Window::retranslate()
@@ -448,6 +590,8 @@ void Window::retranslate()
     m_clear->setText(T("Clear"));
     m_search->setPlaceholderText(T("Search"));
     m_search->setAccessibleName(T("Search"));
+    m_bar->retranslate();
+    fitMode();
 }
 
 void Window::openPanel(int which)
@@ -525,7 +669,7 @@ void Window::placePanel()
     const int side = 290;
     box->setContentsMargins(0, 0, open && beside ? side : 0, 0);
     // Covering, it leaves the display in sight.
-    const int top = beside ? 0 : m_mode < 2 && m_stack->currentWidget() == m_calc ? m_calc->mapTo(m_center, QPoint(0, 0)).y() + 118 : 44;
+    const int top = beside ? 0 : m_mode < 2 && m_stack->currentWidget() == m_calc ? m_calc->mapTo(m_center, QPoint(0, 0)).y() + 118 : 0;
     m_side->setGeometry(beside ? w - side : 0, top, beside ? side : w, h - top);
     if (m_welcome) { m_welcome->setGeometry(m_center->rect()); m_welcome->raise(); }
 }
@@ -533,6 +677,8 @@ void Window::placePanel()
 void Window::resizeEvent(QResizeEvent *e)
 {
     QMainWindow::resizeEvent(e);
+    m_edges->place();
+    fitMode();
     QMetaObject::invokeMethod(this, &Window::placePanel, Qt::QueuedConnection);
     placePanel();
 }
@@ -540,6 +686,28 @@ void Window::closeEvent(QCloseEvent *e)
 {
     if (!isMaximized() && !isFullScreen()) App::get().settings->setValue("size", size());
     e->accept();
+}
+void Window::changeEvent(QEvent *e)
+{
+    QMainWindow::changeEvent(e);
+    if (e->type() == QEvent::WindowStateChange) placeFrame();
+}
+// A thin line around the window, and nothing to resize when it fills the screen.
+void Window::placeFrame()
+{
+    const bool whole = isMaximized() || isFullScreen();
+    const int line = whole ? 0 : 1;
+    setContentsMargins(line, line, line, line);
+    m_edges->setVisible(!whole);
+    m_bar->retranslate();
+}
+void Window::paintEvent(QPaintEvent *e)
+{
+    QMainWindow::paintEvent(e);
+    if (isMaximized() || isFullScreen()) return;
+    QPainter p(this);
+    p.setPen(look().line);
+    p.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
 // ---- settings ---------------------------------------------------------------------------------
@@ -619,6 +787,12 @@ void Window::showSettings()
 void Window::welcome()
 {
     delete m_welcome;
+    auto chrome = [this](bool shown) { // until it starts, the bar only says the name
+        for (QWidget *w : {m_modeButton, m_historyButton, m_menuButton}) w->setVisible(shown);
+        m_bar->title = shown ? QString() : QStringLiteral("Kalky");
+        m_bar->update();
+    };
+    chrome(false);
     auto *scroll = new QScrollArea(m_center);
     scroll->setWidgetResizable(true);
     scroll->setAutoFillBackground(true);
@@ -665,7 +839,8 @@ void Window::welcome()
     auto *go = new QPushButton(T("Start calculating"));
     go->setDefault(true);
     go->setMinimumHeight(40);
-    connect(go, &QPushButton::clicked, this, [this] {
+    connect(go, &QPushButton::clicked, this, [this, chrome] {
+        chrome(true);
         App::get().settings->setValue("welcomed", true);
         m_welcome->hide();
         m_welcome->deleteLater();

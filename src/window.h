@@ -4,6 +4,8 @@
 class QListWidget;
 class QStackedWidget;
 class QToolButton;
+class TitleBar;
+class Edges;
 
 class Window : public QMainWindow
 {
@@ -16,15 +18,21 @@ public:
 protected:
     void resizeEvent(QResizeEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
+    void changeEvent(QEvent *e) override;
+    void paintEvent(QPaintEvent *e) override;
 private:
     void buildMenu();
     void retranslate();
     void fillHistory();
     void fillFunctions();
     void placePanel();
+    void placeFrame();
+    void fitMode();
     void welcome();
     void checkUpdates();
     Page *page() const;
+    TitleBar *m_bar;
+    Edges *m_edges;
     History *m_history;
     CalcPage *m_calc;
     QVector<Page *> m_tools;

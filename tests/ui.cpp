@@ -95,7 +95,7 @@ int main(int argc, char **argv)
     keys("sqrt(2)/3"); enter();
     shot("sci");
     w.resize(860, 520); w.openPanel(0); shot("sci-wide");
-    w.openPanel(-1); w.resize(390, 610);
+    w.openPanel(-1); w.resize(430, 610);
     w.openPanel(1); shot("functions"); w.openPanel(0); shot("history"); w.openPanel(-1);
     keys("2+*3"); enter(); shot("error"); clear();
 
@@ -129,11 +129,25 @@ int main(int argc, char **argv)
             w.setMode(0); clear(); keys("1234.5*2"); enter(); shot(QStringLiteral("look-%1-%2-basic").arg(theme).arg(l));
             w.setMode(1); keys("2^200"); enter(); shot(QStringLiteral("look-%1-%2-sci").arg(theme).arg(l));
         }
+    { // the title bar
+        auto named = [&](const QString &t) { for (auto *b : w.findChildren<QAbstractButton *>()) if (b->accessibleName() == t && b->isVisible() && b->width() == 34) return b; return static_cast<QAbstractButton *>(nullptr); };
+        auto *big = named(T("Maximize"));
+        if (!big) { ++failures; printf("no maximize button\n"); }
+        else {
+            QTest::mouseClick(big, Qt::LeftButton); QTest::qWait(100);
+            CHECK("maximized", w.isMaximized() ? "yes" : "no", "yes"); CHECK("its button", big->accessibleName(), T("Restore the window")); shot("maximized");
+            QTest::mouseClick(big, Qt::LeftButton); QTest::qWait(100);
+            CHECK("restored", w.isMaximized() ? "yes" : "no", "no");
+            QTest::mouseDClick(w.menuWidget(), Qt::LeftButton, {}, {w.width() - 220, 20}); QTest::qWait(100);
+            CHECK("double click", w.isMaximized() ? "yes" : "no", "yes"); w.showNormal(); QTest::qWait(100);
+        }
+    }
     w.setMode(8); shot("dark-money"); w.setMode(5); shot("dark-graph");
     // Every text must fit: nothing wider than the smallest window.
-    w.resize(330, 430); QTest::qWait(100);
-    for (int m = 0; m < modes().size(); ++m) { w.setMode(m); QTest::qWait(60); if (w.width() > 335) { ++failures; printf("mode %d needs %d px\n", m, w.width()); } shot("small-" + label(m)); }
-    w.resize(390, 610);
+    w.resize(390, 430); QTest::qWait(100);
+    for (int m = 0; m < modes().size(); ++m) { w.setMode(m); QTest::qWait(60); if (w.width() > 390) { ++failures; printf("mode %d needs %d px\n", m, w.width()); } shot("small-" + label(m));
+        for (auto *b : w.menuWidget()->findChildren<QToolButton *>()) if (b->isVisible() && b->width() < b->minimumSizeHint().width() && !b->text().isEmpty()) { ++failures; printf("mode %d: its name is cut\n", m); } }
+    w.resize(430, 610);
     // A result keeps its value when degrees become radians.
     auto *history = w.findChild<History *>();
     auto useFirst = [&] { w.openPanel(0); auto *l = w.findChild<QListWidget *>(); QTest::qWait(50); QTest::mouseClick(l->viewport(), Qt::LeftButton, {}, l->visualItemRect(l->item(0)).center()); w.openPanel(-1); QTest::qWait(150); };
