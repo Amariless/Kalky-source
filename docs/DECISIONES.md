@@ -38,3 +38,21 @@ Qt Widgets gana en todo, funciona desde Qt 6.2 (Ubuntu 22.04) y sirve para Windo
 - Monedas: open.er-api.com (más de 160, incluidas las latinoamericanas que el BCE no publica; pide atribución). Solo se consulta al abrir Monedas y se guarda la última respuesta.
 - La numeración trabaja con enteros de 8 a 64 bits con desbordamiento, como un procesador.
 - Un solo .deb y un solo .rpm, compilados en Ubuntu 22.04 con el Qt de la distro.
+- Sin teclas de memoria (M+, MR): el historial y `Ans` hacen lo mismo y se ven.
+- Las gráficas usan siempre radianes. Las ecuaciones muestran solo soluciones reales, y cada una se comprueba sustituyéndola; si la búsqueda es numérica, Kalky avisa de que puede haber más.
+- Los cuartiles son inclusivos, como `QUARTILE.INC` en las hojas de cálculo.
+- Una conversión de moneda muestra 7 cifras como mucho, porque las tasas traen unas seis.
+
+## Paquetes
+
+- El .deb y el .rpm usan el Qt del sistema (6.2 o posterior). El AppImage lleva Qt 6.12.1 con ICU reducido, OpenSSL y `libOpenGL`, que Ubuntu, Debian y Fedora no siempre traen.
+- Desde Qt 6.4, Debian y Ubuntu separan el complemento de X11: la dependencia es `libqt6gui6 (>= 6.4) | qt6-qpa-plugins`.
+
+## Medidas de la 1.0.0
+
+Sesión Wayland virtual en el Ryzen de Alejo, sin límite de hilos, con `tests/startup.py`, 25/12/2026. Falta medir en el portátil con Athlon 3050U.
+
+| | Primer dibujo | Memoria privada | CPU en 10 s de reposo |
+|---|---|---|---|
+| Compilación normal | 73 ms | 16 MB | 0 |
+| AppImage | 123 ms | 37 MB | 0 |
