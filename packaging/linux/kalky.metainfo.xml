@@ -15,6 +15,7 @@
   <developer id="io.github.amariless"><name>Amariless</name></developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.1" date="2026-12-27"><description><p>Moving and zooming graphs is about five times quicker, and the AppImage is smaller.</p></description></release>
     <release version="1.1.0" date="2026-12-25"><description><p>Its own title bar, in the same row as the mode, the history and the menu.</p></description></release>
     <release version="1.0.0" date="2026-12-25"/>
   </releases>

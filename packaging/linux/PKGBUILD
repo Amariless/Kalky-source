@@ -1,7 +1,7 @@
 # Maintainer: Amariless <179225926+Amariless@users.noreply.github.com>
 # Builds Kalky from the source tree this file lives in:  makepkg -si
 pkgname=kalky
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="Complete calculator that stays calm"
 arch=('x86_64' 'aarch64')
