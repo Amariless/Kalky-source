@@ -95,8 +95,6 @@ Colors fromKdeGlobals(const QByteArray &ini)
     c.window = parseColor(v.value(QStringLiteral("Colors:Window/BackgroundNormal")));
     c.windowText = parseColor(v.value(QStringLiteral("Colors:Window/ForegroundNormal")));
     c.view = parseColor(v.value(QStringLiteral("Colors:View/BackgroundNormal")));
-    c.viewText = parseColor(v.value(QStringLiteral("Colors:View/ForegroundNormal")));
-    c.muted = parseColor(v.value(QStringLiteral("Colors:View/ForegroundInactive")));
     c.button = parseColor(v.value(QStringLiteral("Colors:Button/BackgroundNormal")));
     c.accent = parseColor(v.value(QStringLiteral("General/AccentColor")));
     if (!c.accent.isValid())
@@ -132,9 +130,7 @@ Colors fromGtkCss(const QByteArray &css)
     c.window = get({"headerbar_bg_color", "window_bg_color", "theme_bg_color"});
     c.windowText = get({"headerbar_fg_color", "window_fg_color", "theme_fg_color"});
     c.view = get({"view_bg_color", "theme_base_color"});
-    c.viewText = get({"view_fg_color", "theme_text_color"});
     c.button = get({"popover_bg_color", "card_bg_color", "theme_bg_color"});
-    c.muted = get({"insensitive_fg_color", "unfocused_fg_color"});
     c.accent = get({"accent_bg_color", "accent_color", "theme_selected_bg_color"});
     if (c.view.isValid() || c.window.isValid() || c.accent.isValid())
         c.source = QStringLiteral("GTK");
@@ -169,11 +165,6 @@ Colors read()
     }
 #endif
     return c;
-}
-
-QColor portalAccent()
-{
-    return g_portalAccent;
 }
 
 int portalScheme()

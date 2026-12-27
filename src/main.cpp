@@ -26,7 +26,7 @@ int main(int argc, char **argv)
     QApplication::setApplicationDisplayName("Kalky");
     QApplication::setApplicationVersion(KALKY_VERSION);
     QApplication::setDesktopFileName("kalky");
-    QApplication::setWindowIcon(QIcon::fromTheme("kalky", QIcon(":/kalky.png")));
+    QApplication::setWindowIcon(QIcon(":/kalky.png"));
     App::get().reload();
     Window w;
     w.show();

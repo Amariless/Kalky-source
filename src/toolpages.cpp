@@ -686,6 +686,68 @@ QColor curve(int i, const QColor &background)
     return background.lightness() < 128 ? night[i] : light[i];
 }
 
+// A curve, from left to right, as few straight pieces as look the same. Qt goes
+// through every crossing of a pixel row to fill a stroke, so what costs is each
+// piece, how far it goes outside and how wide the whole stroke is.
+class Trace
+{
+public:
+    explicit Trace(double height) : m_top(-Margin), m_bottom(height + Margin) {}
+    void to(QPointF p)
+    {
+        if (!m_on) { m_on = true; start(m_last = p); return; }
+        const double slope = (p.y() - m_from.y()) / (p.x() - m_from.x());
+        if (slope < m_low || slope > m_high) { flush(); start(m_last); } // it would leave some point too far
+        const double run = p.x() - m_from.x(), s = (p.y() - m_from.y()) / run, off = Close * std::hypot(1, s) / run;
+        m_low = std::max(m_low, s - off);
+        m_high = std::min(m_high, s + off);
+        m_last = p;
+    }
+    void lift() { if (m_on) flush(); m_on = m_joined = false; }
+    // In narrow strips, each with only its part of the curve: the same pixels, sooner.
+    void paint(QPainter &p, const QRect &area) const
+    {
+        const auto left = [](const QPointF &q, double x) { return q.x() < x; };
+        for (int x = area.left(); x <= area.right(); x += Strip) {
+            QPainterPath path;
+            for (const QPolygonF &l : m_lines) {
+                auto a = std::lower_bound(l.begin(), l.end(), x - 4.0, left), b = std::lower_bound(a, l.end(), x + Strip + 4.0, left);
+                if (a != l.begin()) --a;
+                if (b != l.end()) ++b;
+                if (b - a < 2) continue;
+                path.moveTo(*a);
+                while (++a != b) path.lineTo(*a);
+            }
+            if (path.isEmpty()) continue;
+            p.save();
+            p.setClipRect(QRect(x, area.top(), Strip, area.height()), Qt::IntersectClip);
+            p.drawPath(path);
+            p.restore();
+        }
+    }
+private:
+    void start(QPointF p) { m_from = p; m_low = -INFINITY; m_high = INFINITY; }
+    void flush() // the piece from m_from to m_last, cut exactly where it leaves the picture
+    {
+        QPointF a = m_from, b = m_last;
+        if (a == b) return;
+        if (std::min(a.y(), b.y()) > m_bottom || std::max(a.y(), b.y()) < m_top) { m_joined = false; return; }
+        const auto at = [&](double y) { return QPointF(m_from.x() + (m_last.x() - m_from.x()) * (y - m_from.y()) / (m_last.y() - m_from.y()), y); };
+        const bool cutA = a.y() < m_top || a.y() > m_bottom, cutB = b.y() < m_top || b.y() > m_bottom;
+        if (cutA) a = at(a.y() < m_top ? m_top : m_bottom);
+        if (cutB) b = at(b.y() < m_top ? m_top : m_bottom);
+        if (!m_joined || cutA) m_lines << QPolygonF{a};
+        m_lines.last() << b;
+        m_joined = !cutB;
+    }
+    enum { Margin = 8, Strip = 128 };
+    static constexpr double Close = 0.04; // of a pixel
+    double m_top, m_bottom, m_low = 0, m_high = 0;
+    QPointF m_from, m_last;
+    QVector<QPolygonF> m_lines;
+    bool m_on = false, m_joined = false;
+};
+
 class Plot : public QWidget
 {
 public:
@@ -754,28 +816,29 @@ protected:
         }
         for (int k = 0; k < f.size(); ++k) {
             if (!f[k]) continue;
-            QPainterPath path;
+            Trace trace(height());
             bool pen = false;
             double last = NAN, lastX = 0;
             const int n = width() * 2;
             for (int i = 0; i <= n; ++i) {
                 const double x = m_center.x() + (i / 2.0 - width() / 2.0) * s, y = quick(*f[k], x, Angle::Rad);
-                if (!std::isfinite(y)) { pen = false; last = NAN; continue; }
+                if (!std::isfinite(y)) { trace.lift(); pen = false; last = NAN; continue; }
                 // An asymptote or a step is not joined: the middle is nowhere near either end.
                 if (pen && std::fabs(y - last) > height() * s * 0.25) {
                     const double m = quick(*f[k], (x + lastX) / 2, Angle::Rad), lo = std::min(y, last), hi = std::max(y, last);
                     const double q = (hi - lo) * 0.02;
                     if (!std::isfinite(m) || m < lo + q || m > hi - q) pen = false;
                 }
-                const QPointF pt(i / 2.0, std::clamp(height() / 2.0 - (y - m_center.y()) / s, -1e4, 1e4));
-                if (pen) path.lineTo(pt); else path.moveTo(pt);
+                if (!pen) trace.lift();
+                trace.to({i / 2.0, std::clamp(height() / 2.0 - (y - m_center.y()) / s, -1e4, 1e4)});
                 pen = true;
                 last = y;
                 lastX = x;
             }
             p.setPen(QPen(curve(k, l.display), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
-            p.drawPath(path);
+            trace.lift();
+            trace.paint(p, rect());
         }
     }
     void paintEvent(QPaintEvent *) override

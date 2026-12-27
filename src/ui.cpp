@@ -342,8 +342,7 @@ QIcon icon(const QString &name, const QColor &c)
         {"maximize", "M 6 6 L 18 6 L 18 18 L 6 18 Z"},
         {"restore", "M 5 9 L 15 9 L 15 19 L 5 19 Z M 9 9 L 9 5 L 19 5 L 19 15 L 15 15"},
         {"minus", "M 5 12 L 19 12"},
-        {"home", "M 12 3 L 12 7 M 12 17 L 12 21 M 3 12 L 7 12 M 17 12 L 21 12 O 12 12 5"},
-        {"functions", "M 5 18.5 C 8.5 18.5 7.5 5.5 11 5.5 M 5.5 11 L 11 11 M 15 6.5 L 20 6.5 M 15 12 L 20 12 M 15 17.5 L 20 17.5"}};
+        {"home", "M 12 3 L 12 7 M 12 17 L 12 21 M 3 12 L 7 12 M 17 12 L 21 12 O 12 12 5"}};
     QIcon ic;
     for (int px : {18, 27, 36}) {
         QPixmap pm(px, px);

@@ -19,8 +19,7 @@ namespace desktop {
 
 struct Colors {
     QColor window, windowText; // title bars, toolbars
-    QColor view, viewText;     // text areas
-    QColor muted;              // secondary text
+    QColor view;               // text areas
     QColor button;             // menus, buttons
     QColor accent;
     QString source;            // "KDE", "GTK", "portal", "Windows" (joined with "+")
@@ -51,13 +50,9 @@ private Q_SLOTS:
 private:
     void watchFiles();
     QFileSystemWatcher *m_files = nullptr;
-    QColor m_portalAccent;
 };
 
 // What the portal says about dark (1), light (2) or nothing (0).
 int portalScheme();
-
-// The portal accent last received by a Watcher (invalid before).
-QColor portalAccent();
 
 } // namespace desktop

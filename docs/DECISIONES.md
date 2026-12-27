@@ -63,3 +63,13 @@ Sesión Wayland virtual en el Ryzen de Alejo, sin límite de hilos, con `tests/s
 |---|---|---|---|
 | Paquete de Arch | 78 ms | 18 MB | 0 |
 | AppImage | 116 ms | 36 MB | 0 |
+
+## Rendimiento (26/12/2026)
+
+`tests/bench.cpp` mide las acciones pesadas, `tests/load.py` prepara un HOME de prueba y `tests/sampler.c` con `tests/flame.py` sacan gráficos de llamas sin `perf`. Nada de eso va en los paquetes.
+
+- Gráficas: cada curva se simplifica a los tramos rectos que se ven igual (0,04 píxeles) y se pinta en franjas de 128 píxeles. Qt recorre todos los cruces de cada fila al rellenar un trazo, así que una curva ancha entera sale mucho más cara que sus franjas. Las franjas dan exactamente los mismos píxeles.
+- El icono de la ventana es el que lleva Kalky dentro. Buscarlo en el tema del sistema costaba una décima parte del arranque.
+- Descartado: cargar libqalculate al abrir. El primer resultado bajaba de 24 a 0,4 ms, que no se nota, y tener Kalky solo abierto gastaba 5 MB más.
+- Descartado: cargar solo parte de las definiciones de libqalculate. Ahorraba menos de 20 ms una vez, a cambio de poder estropear un resultado.
+- La AppImage no lleva complementos de imágenes, 3D, estado de la red ni marcos de ventana, ni las bibliotecas que solo ellos pedían.

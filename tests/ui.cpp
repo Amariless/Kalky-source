@@ -105,7 +105,11 @@ int main(int argc, char **argv)
     w.setMode(3); { auto *e = top()->findChild<NumEdit *>(); QTest::keyClicks(e, "255 and 15 << 4"); QTest::qWait(100); shot(label(3)); }
     w.setMode(4); QTest::qWait(300); shot(label(4));
     { auto *e = top()->findChild<NumEdit *>(); e->setText("2,5"); QTest::qWait(300); CHECK("mm to cm", top()->findChild<ResultLabel *>()->copyText(), "0,25"); }
-    w.setMode(5); { auto e = top()->findChildren<NumEdit *>(); e[0]->setText("x²−3"); e[1]->parentWidget()->show(); e[1]->setText("tan(x)"); QTest::qWait(200); shot(label(5)); }
+    w.setMode(5); { auto e = top()->findChildren<NumEdit *>(); e[0]->setText("x²−3"); e[1]->parentWidget()->show(); e[1]->setText("tan(x)"); QTest::qWait(200); shot(label(5));
+        // Asymptotes, steps, vertical starts and curves that leave the picture.
+        const QStringList hard{"1/x", "floor(x)", "sqrt(x)−ln(x)", "tan(5x)"}, big{"x^9", "gamma(x)", "abs(x)", "x sin(1/x)"}, was{e[0]->text(), e[1]->text()};
+        for (const auto &l : {hard, big}) { for (int i = 0; i < 4; ++i) { e[i]->parentWidget()->show(); e[i]->setText(l[i]); } QTest::qWait(100); shot(l == hard ? "graph-hard" : "graph-big"); }
+        for (int i = 0; i < 4; ++i) { e[i]->setText(was.value(i)); if (i > 1) e[i]->parentWidget()->hide(); } }
     w.setMode(6); { auto *e = top()->findChild<NumEdit *>(); e->setText("x²−5x+6=0"); QTest::qWait(700);
         QStringList r; for (auto *x : top()->findChildren<ResultRow *>()) r << x->accessibleName(); CHECK("equation", r.join(u';'), "x = 2;x = 3"); shot(label(6));
         top()->findChild<QComboBox *>()->setCurrentIndex(2); QTest::qWait(100); auto c = top()->findChildren<NumEdit *>();

@@ -27,6 +27,20 @@ cp /opt/linuxdeploy /opt/linuxdeploy-plugin-qt /tmp/ && cd /tmp && chmod +x linu
     --icon-file "$B/AppDir/usr/share/icons/hicolor/256x256/apps/kalky.png" "${SSL[@]}" --plugin qt >"$B/linuxdeploy.log" 2>&1 \
     || { tail -30 "$B/linuxdeploy.log"; exit 1; }
 rm -rf "$B/AppDir/usr/translations"  # Qt's own dialogs are not used
+# Kalky opens no pictures, draws nothing with the graphics card, makes its own
+# window frames and never asks what network there is.
+(cd "$B/AppDir/usr/plugins" && rm -rf imageformats networkinformation wayland-decoration-client wayland-graphics-integration-client xcbglintegrations \
+    && find wayland-shell-integration -type f ! -name libxdg-shell.so -delete)
+# Then the libraries nothing left asks for. Some are opened by name, so no file says it needs them.
+cd "$B/AppDir/usr/lib"
+while :; do
+    wanted=$(find .. -type f \( -path '../bin/*' -o -name '*.so*' \) -exec readelf -d {} + 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; printf '%s\n' libssl.so.3 libcrypto.so.3 libdbus-1.so.3)
+    extra=$(ls | grep -vxF "$wanted" || true)
+    [ -n "$extra" ] || break
+    echo "not needed:" $extra
+    rm -f $extra
+done
+cd /tmp
 mkdir -p "$B/../dist"
 OUT="$B/../dist/Kalky-$V-x86_64.AppImage"
 ARCH=x86_64 /opt/appimagetool --runtime-file /opt/runtime -u "gh-releases-zsync|Amariless|Kalky|latest|Kalky-*-x86_64.AppImage.zsync" \

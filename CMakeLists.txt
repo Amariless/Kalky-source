@@ -46,6 +46,8 @@ if(KALKY_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(ui tests/ui.cpp resources/kalky.qrc)
     target_link_libraries(ui PRIVATE app Qt6::Test)
+    add_executable(bench tests/bench.cpp resources/kalky.qrc) # times the heavy actions
+    target_link_libraries(bench PRIVATE app Qt6::Test)
 endif()
 
 include(GNUInstallDirs)
