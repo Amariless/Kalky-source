@@ -162,6 +162,8 @@ protected:
     void paintEvent(QPaintEvent *e) override { QToolButton::paintEvent(e); drawArrow(this); }
 };
 
+constexpr int Round = 10; // the window's corners
+
 // A message in the window's own style: no system frame, moved from anywhere.
 class Message : public QMessageBox
 {
@@ -171,14 +173,16 @@ public:
     {
         this->button(button)->setText(T(button == Cancel ? "Cancel" : "Close"));
         this->button(button)->setIcon({});
+        setAttribute(Qt::WA_TranslucentBackground);
     }
 protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
-        p.fillRect(rect(), look().window);
+        p.setRenderHint(QPainter::Antialiasing);
         p.setPen(look().line);
-        p.drawRect(rect().adjusted(0, 0, -1, -1));
+        p.setBrush(look().window);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Round - 0.5, Round - 0.5);
     }
     void mousePressEvent(QMouseEvent *e) override { if (e->button() == Qt::LeftButton && windowHandle()) windowHandle()->startSystemMove(); }
 };
@@ -283,7 +287,8 @@ private:
     QPoint m_from;
 };
 
-// An invisible ring over the window's border, to resize it.
+// A ring over the window's border: it resizes the window, cuts the corners off
+// whatever lies below, and draws the line around it.
 class Edges : public QWidget
 {
 public:
@@ -295,6 +300,19 @@ public:
         raise();
     }
 protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPainterPath out;
+        out.addRect(rect());
+        out.addRoundedRect(rect(), Round, Round);
+        p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        p.fillPath(out, Qt::black);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.setPen(look().line);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), Round - 0.5, Round - 0.5);
+    }
     void mouseMoveEvent(QMouseEvent *e) override
     {
         const Qt::Edges at = edges(e->pos());
@@ -325,6 +343,7 @@ Window::Window()
 {
     setWindowTitle(QStringLiteral("Kalky"));
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    setAttribute(Qt::WA_TranslucentBackground); // for the corners
     m_history = new History(this);
     m_center = new QWidget;
     setCentralWidget(m_center);
@@ -678,6 +697,7 @@ void Window::resizeEvent(QResizeEvent *e)
 {
     QMainWindow::resizeEvent(e);
     m_edges->place();
+    cutCorners();
     fitMode();
     QMetaObject::invokeMethod(this, &Window::placePanel, Qt::QueuedConnection);
     placePanel();
@@ -699,15 +719,26 @@ void Window::placeFrame()
     const int line = whole ? 0 : 1;
     setContentsMargins(line, line, line, line);
     m_edges->setVisible(!whole);
+    cutCorners();
     m_bar->retranslate();
 }
-void Window::paintEvent(QPaintEvent *e)
+// On X11 without a compositor nothing is transparent and the corners would be
+// black: there the window is given their shape too.
+void Window::cutCorners()
 {
-    QMainWindow::paintEvent(e);
-    if (isMaximized() || isFullScreen()) return;
-    QPainter p(this);
-    p.setPen(look().line);
-    p.drawRect(rect().adjusted(0, 0, -1, -1));
+    if (QGuiApplication::platformName() != u"xcb") return;
+    if (isMaximized() || isFullScreen()) return clearMask();
+    QRegion shape(rect());
+    for (int y = 0; y < Round; ++y) {
+        const double up = Round - y - 0.5;
+        const int in = qRound(Round - std::sqrt(Round * Round - up * up));
+        for (int x : {0, width() - in}) for (int row : {y, height() - 1 - y}) shape -= QRect(x, row, in, 1);
+    }
+    setMask(shape);
+}
+void Window::paintEvent(QPaintEvent *)
+{
+    QPainter(this).fillRect(rect(), look().window);
 }
 
 // ---- settings ---------------------------------------------------------------------------------

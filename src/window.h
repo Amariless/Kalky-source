@@ -19,7 +19,7 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
     void changeEvent(QEvent *e) override;
-    void paintEvent(QPaintEvent *e) override;
+    void paintEvent(QPaintEvent *) override;
 private:
     void buildMenu();
     void retranslate();
@@ -27,6 +27,7 @@ private:
     void fillFunctions();
     void placePanel();
     void placeFrame();
+    void cutCorners();
     void fitMode();
     void welcome();
     void checkUpdates();

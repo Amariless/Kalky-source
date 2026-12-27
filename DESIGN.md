@@ -6,7 +6,7 @@ The number is the interface. The display is a quiet sheet where the expression a
 
 ## Structure
 
-- Title bar (own, 40 px): mode button on the left (name, arrow, and icon when it fits); history, menu, minimize, maximize and close on the right. Close turns red under the pointer. The empty space moves the window, a double click maximizes it, and the edges resize it. A 1 px line closes the window, except maximized. Messages use the same frame.
+- Title bar (own, 40 px): mode button on the left (name, arrow, and icon when it fits); history, menu, minimize, maximize and close on the right. Close turns red under the pointer. The empty space moves the window, a double click maximizes it, and the edges resize it. A 1 px line with 10 px round corners closes the window, except maximized. Messages use the same frame.
 - Display: right-aligned. Expression in the regular size, result large. The live result is dimmed until Enter commits it.
 - Keypad: fills the rest. Digits are the lightest surface, operators one step darker, `=` is the only accent-filled key.
 - History: a side panel when the window is at least 720 px wide; otherwise it covers the keypad.
